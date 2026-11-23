@@ -10,6 +10,7 @@ import { AvisoBonusAdimplencia } from "@/components/aviso-bonus-adimplencia"
 import { Marca } from "@/components/marca"
 import { BotaoEnviar } from "@/components/ui/botao-enviar"
 import { Card, CardContent } from "@/components/ui/card"
+import { versaoStatusPix } from "@/lib/financeiro/status-pix"
 import {
   obterPagamentoMatriculaPublico,
   pixCobrancaMatriculaDisponivel,
@@ -49,7 +50,14 @@ export default async function PagamentoMatriculaPage({
 
   return (
     <main className="w-full max-w-2xl py-4">
-      <AtualizadorPagamento ativo={!pagamentoConfirmado && !pagamentoEstornado && !rejeitada} />
+      <AtualizadorPagamento
+        ativo={!pagamentoConfirmado && !pagamentoEstornado && !rejeitada}
+        consulta={{
+          tipo: "matricula",
+          token,
+          versao: versaoStatusPix(solicitacao.status, cobranca, pixDisponivel),
+        }}
+      />
       <div className="mb-6 flex justify-center">
         <Marca tamanho={56} />
       </div>
@@ -132,8 +140,9 @@ export default async function PagamentoMatriculaPage({
                   </form>
                 </div>
                 <p className="flex items-start gap-2 text-xs text-muted-foreground">
-                  <Clock3 className="mt-0.5 size-4 shrink-0" /> Esta página verifica automaticamente
-                  a confirmação do Asaas.
+                  <Clock3 className="mt-0.5 size-4 shrink-0" /> A confirmação é verificada
+                  automaticamente nos primeiros minutos. Você também pode verificar pelo botão
+                  acima.
                 </p>
               </div>
             </div>

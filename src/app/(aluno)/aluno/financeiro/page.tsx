@@ -7,6 +7,7 @@ import { situacaoConversaoAulaAvulsa } from "@/lib/aula-avulsa"
 import { exigirAluno } from "@/lib/auth/dal"
 import { db } from "@/lib/db"
 import { resumoAdimplencia } from "@/lib/financeiro/adimplencia"
+import { versaoStatusPix } from "@/lib/financeiro/status-pix"
 import { rotuloVencimentoMensalidade } from "@/lib/financeiro/vencimento"
 import { mensalistaAdimplente, statusMensalidadeEfetivo } from "@/lib/services/financeiro.service"
 import {
@@ -367,6 +368,11 @@ export default async function Page() {
               qrCodeDataUrl={qrCodeComplementoDataUrl}
               cobrancaPendente={Boolean(
                 cobrancaComplemento?.status === "PENDENTE" && situacaoConversao === "DISPONIVEL",
+              )}
+              versaoPagamento={versaoStatusPix(
+                situacaoConversao ?? "",
+                cobrancaComplemento,
+                pixComplementoDisponivel,
               )}
             />
           </CardContent>

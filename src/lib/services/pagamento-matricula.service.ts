@@ -29,6 +29,11 @@ import {
   VALOR_COMPLEMENTO_AULA_AVULSA,
 } from "@/lib/aula-avulsa"
 import { db } from "@/lib/db"
+import {
+  ordemCobrancaPixMatricula,
+  pixCobrancaMatriculaDisponivel,
+  selecaoStatusCobrancaPix,
+} from "@/lib/financeiro/status-pix"
 import { calcularTaxaAsaas } from "@/lib/financeiro/taxa-asaas"
 import { vencimentoDoPagamentoInicial } from "@/lib/financeiro/vencimento"
 import {
@@ -98,23 +103,7 @@ function reservaEmAndamento(atualizadoEm: Date) {
   return Date.now() - atualizadoEm.getTime() < TEMPO_RESERVA_MS
 }
 
-export function pixCobrancaMatriculaDisponivel(
-  cobranca: {
-    status: StatusCobrancaAsaas
-    statusAsaas?: string | null
-    pixCopiaECola: string | null
-    qrCodeExpiraEm: Date | null
-  },
-  agora = new Date(),
-) {
-  return Boolean(
-    cobranca.status === "PENDENTE" &&
-      (!cobranca.statusAsaas || cobranca.statusAsaas === "PENDING") &&
-      cobranca.pixCopiaECola &&
-      cobranca.qrCodeExpiraEm &&
-      cobranca.qrCodeExpiraEm.getTime() > agora.getTime(),
-  )
-}
+export { pixCobrancaMatriculaDisponivel } from "@/lib/financeiro/status-pix"
 
 function motivoStatusRemoto(status: CobrancaRemotaAsaas["status"]) {
   if (status === "CONFIRMED") return "Pagamento confirmado; aguardando o recebimento pelo Asaas."
@@ -184,14 +173,11 @@ export function obterPagamentoMatriculaPublico(tokenAcompanhamento: string) {
       },
       plano: { select: { nome: true, valor: true, valorBase: true, periodicidade: true } },
       cobrancasAsaas: {
-        orderBy: [{ ativa: "desc" }, { geracao: "desc" }],
+        orderBy: ordemCobrancaPixMatricula,
         take: 1,
         select: {
-          status: true,
-          statusAsaas: true,
+          ...selecaoStatusCobrancaPix,
           valor: true,
-          pixCopiaECola: true,
-          qrCodeExpiraEm: true,
           invoiceUrl: true,
           ultimoErro: true,
           recebidaEmAsaas: true,

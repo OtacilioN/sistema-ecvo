@@ -82,7 +82,7 @@ describe("saúde das tarefas e alertas", () => {
     ).toBe("EM_DIA")
   })
   it("avisa apenas gestores e deduplica o incidente entre verificações", async () => {
-    const atrasada = controle({ ultimoSucessoEm: new Date("2026-10-29T10:00Z") })
+    const atrasada = controle({ ultimoSucessoEm: new Date("2026-10-29T09:15Z") })
     mocks.controles.mockResolvedValue([atrasada])
     mocks.notificar.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 })
     expect((await monitorarTarefasAgendadas()).total).toBe(1)

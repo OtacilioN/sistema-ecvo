@@ -2,6 +2,7 @@ import { notFound } from "next/navigation"
 import { montarLinhasPainelAula, PainelAulaCheckin } from "@/components/checkin/painel-aula-checkin"
 import { Badge } from "@/components/ui/badge"
 import { exigirPapel } from "@/lib/auth/dal"
+import { obterJanelaAtualizacaoAula } from "@/lib/janela-atualizacao-aula"
 import { carregarMonitoramentoAula } from "@/lib/services/aula-monitoramento.service"
 import { formatarDataExtenso, formatarHora } from "@/lib/utils/datas"
 import { AtualizacaoAula } from "./atualizacao-aula"
@@ -37,7 +38,7 @@ export default async function AulaDetalhe({ params }: { params: Promise<{ id: st
             {noShows > 0 ? ` · ${noShows} no-show(s)` : ""}
           </p>
         </div>
-        <AtualizacaoAula />
+        <AtualizacaoAula janela={obterJanelaAtualizacaoAula(aula)} />
       </div>
 
       {podeProcessarNoShow && <FormNoShows aulaId={aula.id} />}

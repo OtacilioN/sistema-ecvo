@@ -2,6 +2,7 @@ import "server-only"
 import { Prisma } from "@prisma/client"
 import { gerarHashSenha } from "@/lib/auth/senha"
 import { db } from "@/lib/db"
+import { ordemCobrancaPixMatricula, selecaoStatusCobrancaPix } from "@/lib/financeiro/status-pix"
 import { registrarLog } from "@/lib/services/auditoria.service"
 import { solicitacaoMatriculaFamiliaSchema } from "@/lib/validations/matricula-familia"
 
@@ -166,17 +167,14 @@ export function obterMatriculaFamiliaPublica(token: string) {
           plano: { select: { id: true, nome: true, valor: true, valorBase: true } },
           modalidadePrincipal: { select: { id: true, nome: true } },
           cobrancasAsaas: {
-            orderBy: [{ ativa: "desc" }, { geracao: "desc" }],
+            orderBy: ordemCobrancaPixMatricula,
             take: 1,
             select: {
+              ...selecaoStatusCobrancaPix,
               id: true,
-              status: true,
-              statusAsaas: true,
               ultimoErro: true,
               valor: true,
               vencimentoAsaas: true,
-              pixCopiaECola: true,
-              qrCodeExpiraEm: true,
               invoiceUrl: true,
               recebidaEmAsaas: true,
               criadoEm: true,

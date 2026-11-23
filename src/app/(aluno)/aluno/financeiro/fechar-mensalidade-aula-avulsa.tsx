@@ -2,8 +2,7 @@
 
 import { Check, Copy, QrCode, RefreshCw } from "lucide-react"
 import Image from "next/image"
-import { useRouter } from "next/navigation"
-import { useActionState, useEffect, useState } from "react"
+import { useActionState, useState } from "react"
 import {
   acaoFecharMensalidadeAulaAvulsa,
   acaoVerificarComplementoAulaAvulsa,
@@ -11,19 +10,21 @@ import {
 } from "@/app/actions/financeiro"
 import { BotaoEnviar } from "@/components/ui/botao-enviar"
 import { Button } from "@/components/ui/button"
+import { useAtualizacaoPagamento } from "@/components/use-atualizacao-pagamento"
 
 export function FecharMensalidadeAulaAvulsa({
   disponivel,
   pixCopiaECola,
   qrCodeDataUrl,
   cobrancaPendente,
+  versaoPagamento,
 }: {
   disponivel: boolean
   pixCopiaECola?: string | null
   qrCodeDataUrl?: string | null
   cobrancaPendente: boolean
+  versaoPagamento: string
 }) {
-  const router = useRouter()
   const [estadoGerar, acaoGerar] = useActionState<EstadoFinanceiro, FormData>(
     acaoFecharMensalidadeAulaAvulsa,
     undefined,
@@ -34,11 +35,7 @@ export function FecharMensalidadeAulaAvulsa({
   )
   const [copiado, setCopiado] = useState(false)
 
-  useEffect(() => {
-    if (!cobrancaPendente) return
-    const intervalo = window.setInterval(() => router.refresh(), 5_000)
-    return () => window.clearInterval(intervalo)
-  }, [cobrancaPendente, router])
+  useAtualizacaoPagamento(cobrancaPendente, { tipo: "complemento", versao: versaoPagamento })
 
   async function copiar() {
     if (!pixCopiaECola) return

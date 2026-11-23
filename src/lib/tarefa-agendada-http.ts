@@ -7,6 +7,7 @@ export async function responderTarefaAgendada<T extends { ok?: boolean }>(
   request: Request,
   tarefa: NomeTarefaAgendada,
   executar: () => Promise<T>,
+  deveExecutar?: () => Promise<boolean>,
 ) {
   const segredo = process.env.CRON_SECRET
   if (!segredo) return Response.json({ erro: "CRON_SECRET não configurado." }, { status: 500 })
@@ -15,6 +16,9 @@ export async function responderTarefaAgendada<T extends { ok?: boolean }>(
   }
 
   try {
+    if (deveExecutar && !(await deveExecutar())) {
+      return Response.json({ ok: true, ignorada: true, motivo: "Fora da janela de execução." })
+    }
     const execucao = await executarTarefaAgendada({ tarefa, executar })
     if (execucao.status === "IGNORADA") {
       return Response.json(

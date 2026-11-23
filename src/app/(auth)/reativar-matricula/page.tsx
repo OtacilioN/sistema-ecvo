@@ -18,6 +18,7 @@ export default async function Page() {
   let erro: string | undefined
   let pixCopiaECola: string | null = null
   let qrCodeDataUrl: string | null = null
+  let qrExpiraEmMs: number | undefined
   let cobrancaReativacaoId: string | undefined
   let valor: number | undefined
   let nomePlano: string | undefined
@@ -38,6 +39,7 @@ export default async function Page() {
           avulsa.cobranca.qrCodeExpiraEm > new Date()
         ) {
           pixCopiaECola = avulsa.cobranca.pixCopiaECola
+          qrExpiraEmMs = avulsa.cobranca.qrCodeExpiraEm.getTime()
           qrCodeDataUrl = await QRCode.toDataURL(pixCopiaECola, { margin: 1 })
         }
       }
@@ -68,6 +70,7 @@ export default async function Page() {
       cobranca.cobranca.qrCodeExpiraEm > new Date()
     ) {
       pixCopiaECola = cobranca.cobranca.pixCopiaECola
+      qrExpiraEmMs = cobranca.cobranca.qrCodeExpiraEm.getTime()
       qrCodeDataUrl = await QRCode.toDataURL(pixCopiaECola, { margin: 1 })
     }
   }
@@ -102,6 +105,7 @@ export default async function Page() {
           cobrancaReativacaoId={cobrancaReativacaoId}
           pixCopiaECola={pixCopiaECola}
           qrCodeDataUrl={qrCodeDataUrl}
+          qrExpiraEmMs={qrExpiraEmMs}
         />
         <form action={sair}>
           <button type="submit" className="text-sm text-muted-foreground underline">

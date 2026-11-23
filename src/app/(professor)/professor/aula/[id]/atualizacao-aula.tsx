@@ -2,11 +2,13 @@
 
 import { RefreshCw } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useCallback, useEffect, useState, useTransition } from "react"
+import { useCallback, useState, useTransition } from "react"
+import { useAtualizacaoAutomaticaAula } from "@/components/checkin/use-atualizacao-automatica-aula"
 import { Button } from "@/components/ui/button"
+import type { JanelaAtualizacaoAula } from "@/lib/janela-atualizacao-aula"
 import { formatarHora } from "@/lib/utils/datas"
 
-export function AtualizacaoAula({ intervaloMs = 5000 }: { intervaloMs?: number }) {
+export function AtualizacaoAula({ janela }: { janela: JanelaAtualizacaoAula | null }) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [ultimaAtualizacao, setUltimaAtualizacao] = useState(() => new Date())
@@ -18,10 +20,7 @@ export function AtualizacaoAula({ intervaloMs = 5000 }: { intervaloMs?: number }
     })
   }, [router])
 
-  useEffect(() => {
-    const id = window.setInterval(atualizar, intervaloMs)
-    return () => window.clearInterval(id)
-  }, [atualizar, intervaloMs])
+  useAtualizacaoAutomaticaAula(janela, atualizar)
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">

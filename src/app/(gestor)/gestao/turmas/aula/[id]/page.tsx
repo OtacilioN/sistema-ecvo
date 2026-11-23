@@ -6,6 +6,7 @@ import { TentativasInadimplencia } from "@/app/(professor)/professor/aula/[id]/t
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { exigirGestao } from "@/lib/auth/dal"
+import { obterJanelaAtualizacaoAula } from "@/lib/janela-atualizacao-aula"
 import { carregarMonitoramentoAula } from "@/lib/services/aula-monitoramento.service"
 import { formatarDataExtenso, formatarHora } from "@/lib/utils/datas"
 
@@ -39,7 +40,7 @@ export default async function AulaGestaoDetalhe({ params }: { params: Promise<{ 
             {noShows > 0 ? ` · ${noShows} no-show(s)` : ""}
           </p>
         </div>
-        <AtualizacaoAula />
+        <AtualizacaoAula janela={obterJanelaAtualizacaoAula(aula)} />
       </div>
 
       {podeEditar && podeProcessarNoShow && <FormNoShows aulaId={aula.id} />}

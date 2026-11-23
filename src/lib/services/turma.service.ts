@@ -1,6 +1,7 @@
 import "server-only"
 import { fromZonedTime } from "date-fns-tz"
 import { db } from "@/lib/db"
+import { invalidarAgendaLembretesTreino } from "@/lib/services/agenda-lembretes-treino.service"
 import { registrarLog } from "@/lib/services/auditoria.service"
 import { criarNotificacao } from "@/lib/services/notificacao.service"
 import { formatarDataHora, TIMEZONE } from "@/lib/utils/datas"
@@ -398,6 +399,7 @@ export async function atualizarDadosTurmaRecorrente(params: {
     return atualizada
   })
 
+  if (gradeAlterada || !params.ativa) invalidarAgendaLembretesTreino()
   if (params.ativa && (gradeAlterada || !atual.ativa)) {
     await gerarAulasFuturas(turma.id)
   }
@@ -477,6 +479,7 @@ export async function criarEvento(params: {
     return { turma, aula }
   })
 
+  invalidarAgendaLembretesTreino()
   return { ok: true as const, ...resultado }
 }
 
@@ -512,19 +515,24 @@ export async function gerarAulasFuturas(turmaId: string, semanas = 8): Promise<n
   })
 
   let criadas = 0
-  for (const oc of ocorrencias) {
-    const r = await db.aula.upsert({
-      where: { turmaId_inicio: { turmaId, inicio: oc.inicio } },
-      update: {},
-      create: {
-        turmaId,
-        professorId: turma.professorId,
-        inicio: oc.inicio,
-        fim: oc.fim,
-        duracaoMin: oc.duracaoMin,
-      },
-    })
-    if (r.criadoEm.getTime() > de.getTime() - 5000) criadas++
+  try {
+    for (const oc of ocorrencias) {
+      const r = await db.aula.upsert({
+        where: { turmaId_inicio: { turmaId, inicio: oc.inicio } },
+        update: {},
+        create: {
+          turmaId,
+          professorId: turma.professorId,
+          inicio: oc.inicio,
+          fim: oc.fim,
+          duracaoMin: oc.duracaoMin,
+        },
+      })
+      if (r.criadoEm.getTime() > de.getTime() - 5000) criadas++
+    }
+  } finally {
+    // Cada ocorrência é persistida separadamente, inclusive se outra falhar depois.
+    if (ocorrencias.length > 0) invalidarAgendaLembretesTreino()
   }
   return criadas
 }
@@ -692,5 +700,6 @@ export async function cancelarAula(params: {
     return nova
   })
 
+  invalidarAgendaLembretesTreino()
   return { ok: true as const, aula: atualizada }
 }

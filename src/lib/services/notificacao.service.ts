@@ -3,6 +3,7 @@ import type { Prisma, TipoNotificacao } from "@prisma/client"
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz"
 import { STATUS_ALUNO_OPERACIONAIS } from "@/lib/alunos/status"
 import { db } from "@/lib/db"
+import { limiteLembretesTreino } from "@/lib/lembretes-treino"
 import { enviarPushParaNotificacao } from "@/lib/services/push.service"
 import {
   chaveMesDiaDataCivil,
@@ -184,10 +185,7 @@ export async function gerarLembretesTreino(
   const agora = params?.agora ?? new Date()
   // A janela sobreposta recupera disparos perdidos enquanto a aula ainda não começou.
   // A chave única abaixo impede que essa recuperação gere outro aviso da mesma aula.
-  const limite = new Date(
-    agora.getTime() +
-      ((params?.antecedenciaMinutos ?? 60) + (params?.janelaMinutos ?? 15)) * 60_000,
-  )
+  const limite = limiteLembretesTreino(agora, params?.antecedenciaMinutos, params?.janelaMinutos)
   let total = 0
   let cursor: string | undefined
   while (true) {

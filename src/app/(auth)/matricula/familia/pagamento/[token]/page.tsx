@@ -10,6 +10,7 @@ import { AvisoBonusAdimplencia } from "@/components/aviso-bonus-adimplencia"
 import { Marca } from "@/components/marca"
 import { BotaoEnviar } from "@/components/ui/botao-enviar"
 import { Card, CardContent } from "@/components/ui/card"
+import { versaoStatusPix } from "@/lib/financeiro/status-pix"
 import { obterMatriculaFamiliaPublica } from "@/lib/services/matricula-familia.service"
 import { pixCobrancaMatriculaDisponivel } from "@/lib/services/pagamento-matricula.service"
 import { formatarBRL } from "@/lib/utils/formato"
@@ -45,7 +46,14 @@ export default async function PagamentoMatriculaFamiliaPage({
 
   return (
     <main className="w-full max-w-2xl py-4">
-      <AtualizadorPagamento ativo={!confirmada && !estornada && !estornoParcial} />
+      <AtualizadorPagamento
+        ativo={!confirmada && !estornada && !estornoParcial}
+        consulta={{
+          tipo: "familia",
+          token,
+          versao: versaoStatusPix(aprovada, cobranca, pixDisponivel),
+        }}
+      />
       <div className="mb-6 flex justify-center">
         <Marca tamanho={56} />
       </div>

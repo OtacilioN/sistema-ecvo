@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   chamadaRapida: vi.fn(),
   seletor: vi.fn(),
   acoes: vi.fn(),
+  atualizar: vi.fn(),
 }))
 
 vi.mock("@/lib/db", () => ({ db: { aula: { findMany: mocks.aulas } } }))
@@ -22,6 +23,9 @@ vi.mock("@/app/(gestor)/gestao/checkin/seletor-aula-checkin", () => ({
   SeletorAulaCheckin: mocks.seletor,
 }))
 vi.mock("@/components/checkin/acoes-card-aluno", () => ({ AcoesCardAlunoCheckin: mocks.acoes }))
+vi.mock("@/components/checkin/use-atualizacao-automatica-aula", () => ({
+  useAtualizacaoAutomaticaAula: mocks.atualizar,
+}))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) =>
@@ -133,6 +137,41 @@ describe("PainelChamada", () => {
     expect(totalPresentes(await renderizar())).toBe("1")
   })
 
+  it("agenda atualização para a aula selecionada hoje", async () => {
+    await renderizar()
+
+    expect(mocks.atualizar).toHaveBeenCalledWith(
+      { inicioMs: aula.inicio.getTime() - 30 * 60_000, fimMs: aula.fim.getTime() },
+      expect.any(Function),
+    )
+  })
+
+  it("mantém a atualização manual na consulta de um dia anterior", async () => {
+    mocks.aulas.mockResolvedValue([
+      {
+        ...aula,
+        inicio: new Date("2026-11-03T18:00:00-03:00"),
+        fim: new Date("2026-11-03T19:00:00-03:00"),
+      },
+    ])
+
+    const html = await renderizar({ searchParams: Promise.resolve({ data: "2026-11-03" }) })
+
+    expect(mocks.atualizar).toHaveBeenCalledWith(null, expect.any(Function))
+    expect(html).toContain("Atualizar chamada")
+  })
+
+  it.each([
+    { cenario: "sem aulas", aulasDoDia: [] },
+    { cenario: "com aula cancelada", aulasDoDia: [{ ...aula, cancelada: true }] },
+  ])("oferece o botão manual sem agendar $cenario", async ({ aulasDoDia }) => {
+    mocks.aulas.mockResolvedValue(aulasDoDia)
+    const html = await renderizar()
+
+    expect(mocks.atualizar).toHaveBeenCalledWith(null, expect.any(Function))
+    expect(html).toContain("Atualizar chamada")
+  })
+
   it("mantém o acesso rápido em hoje, com consulta mínima e sem observações ou edição", async () => {
     mocks.chamadaRapida.mockResolvedValue({
       lista: [
@@ -170,6 +209,10 @@ describe("PainelChamada", () => {
     )
     expect(mocks.chamadaRapida).toHaveBeenCalledExactlyOnceWith("aula-hoje")
     expect(mocks.monitoramento).not.toHaveBeenCalled()
+    expect(mocks.atualizar).toHaveBeenCalledWith(
+      { inicioMs: aula.inicio.getTime() - 30 * 60_000, fimMs: aula.fim.getTime() },
+      expect.any(Function),
+    )
     expect(mocks.seletor).toHaveBeenCalledWith(
       expect.objectContaining({ somenteHoje: true, dataSelecionada: "2026-11-04" }),
       undefined,

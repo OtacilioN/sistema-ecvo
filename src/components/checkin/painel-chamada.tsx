@@ -18,6 +18,7 @@ import {
   ROTULO_STATUS_LINHA,
 } from "@/lib/aula-monitoramento"
 import { db } from "@/lib/db"
+import { obterJanelaAtualizacaoAula } from "@/lib/janela-atualizacao-aula"
 import { carregarMonitoramentoAula } from "@/lib/services/aula-monitoramento.service"
 import { carregarChamadaRapida } from "@/lib/services/chamada-rapida.service"
 import { cn } from "@/lib/utils"
@@ -331,6 +332,8 @@ export async function PainelChamada({
   })
 
   const aulaSelecionada = selecionarAulaPadrao(aulas, parametroUnico(params.aulaId), agora)
+  const janelaAtualizacao =
+    dataSelecionada === chaveHoje ? obterJanelaAtualizacaoAula(aulaSelecionada) : null
   const monitoramento = aulaSelecionada
     ? await (acessoRapido
         ? carregarChamadaRapida(aulaSelecionada.id)
@@ -390,7 +393,7 @@ export async function PainelChamada({
             : "Consulte as aulas por data, com presença, agendamento, inadimplência e ausências."
         }
       >
-        <AtualizarChamada />
+        <AtualizarChamada janela={janelaAtualizacao} />
         {!acessoRapido && mostrarQrCode && (
           <Button asChild variant="outline">
             <Link href="/gestao/checkin/qrcode">

@@ -38,11 +38,11 @@
     },
     {
       "path": "/api/tarefas/reconciliar-asaas",
-      "schedule": "10 * * * *"
+      "schedule": "15 * * * *"
     },
     {
       "path": "/api/tarefas/monitorar-tarefas",
-      "schedule": "50 * * * *"
+      "schedule": "15 * * * *"
     },
     {
       "path": "/api/tarefas/limpeza-diaria",

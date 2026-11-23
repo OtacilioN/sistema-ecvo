@@ -2,8 +2,7 @@
 
 import { Check, Copy, RefreshCw } from "lucide-react"
 import Image from "next/image"
-import { useRouter } from "next/navigation"
-import { useActionState, useEffect, useState } from "react"
+import { useActionState, useState } from "react"
 import {
   acaoPrepararReativacao,
   acaoVerificarReativacao,
@@ -11,19 +10,21 @@ import {
 } from "@/app/actions/reativacao"
 import { BotaoEnviar } from "@/components/ui/botao-enviar"
 import { Button } from "@/components/ui/button"
+import { useAtualizacaoPagamento } from "@/components/use-atualizacao-pagamento"
 
 export function PagamentoReativacao({
   mensalidadeId,
   cobrancaReativacaoId,
   pixCopiaECola,
   qrCodeDataUrl,
+  qrExpiraEmMs,
 }: {
   mensalidadeId?: string
   cobrancaReativacaoId?: string
   pixCopiaECola: string | null
   qrCodeDataUrl: string | null
+  qrExpiraEmMs?: number
 }) {
-  const router = useRouter()
   const [estadoGerar, gerar] = useActionState<EstadoReativacao, FormData>(
     acaoPrepararReativacao,
     undefined,
@@ -33,11 +34,10 @@ export function PagamentoReativacao({
     undefined,
   )
   const [copiado, setCopiado] = useState(false)
-  useEffect(() => {
-    if (!pixCopiaECola) return
-    const intervalo = window.setInterval(() => router.refresh(), 5_000)
-    return () => window.clearInterval(intervalo)
-  }, [pixCopiaECola, router])
+  useAtualizacaoPagamento(Boolean(qrExpiraEmMs), {
+    tipo: "reativacao",
+    qrExpiraEmMs: qrExpiraEmMs ?? 0,
+  })
 
   async function copiar() {
     await navigator.clipboard.writeText(pixCopiaECola ?? "")

@@ -1,4 +1,6 @@
 // Horários UTC; a academia opera em UTC-3. Não contém callbacks nem segredos.
+export const MINUTO_ROTINAS_HORARIAS = 15
+
 export const TAREFAS_AGENDADAS = [
   {
     tarefa: "trancar-aulas-avulsas",
@@ -60,20 +62,20 @@ export const TAREFAS_AGENDADAS = [
     tarefa: "lembretes-treino",
     nome: "Lembretes de treino",
     cron: "*/15 * * * *",
-    frequencia: "A cada 15 minutos",
-    toleranciaMinutos: 45,
+    frequencia: "A cada 15 minutos antes das aulas, com verificação horária",
+    toleranciaMinutos: 150,
   },
   {
     tarefa: "reconciliar-asaas",
     nome: "Recuperar pendências Asaas",
-    cron: "10 * * * *",
+    cron: `${MINUTO_ROTINAS_HORARIAS} * * * *`,
     frequencia: "A cada hora",
     toleranciaMinutos: 150,
   },
   {
     tarefa: "monitorar-tarefas",
     nome: "Verificar tarefas automáticas",
-    cron: "50 * * * *",
+    cron: `${MINUTO_ROTINAS_HORARIAS} * * * *`,
     frequencia: "A cada hora",
     toleranciaMinutos: 150,
   },

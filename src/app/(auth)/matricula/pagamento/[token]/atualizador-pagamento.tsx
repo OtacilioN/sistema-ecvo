@@ -1,17 +1,19 @@
 "use client"
 
 import { Check, Copy } from "lucide-react"
-import { useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { useAtualizacaoPagamento } from "@/components/use-atualizacao-pagamento"
+import type { ConsultaStatusPix } from "@/lib/financeiro/status-pix"
 
-export function AtualizadorPagamento({ ativo }: { ativo: boolean }) {
-  const router = useRouter()
-  useEffect(() => {
-    if (!ativo) return
-    const intervalo = window.setInterval(() => router.refresh(), 5_000)
-    return () => window.clearInterval(intervalo)
-  }, [ativo, router])
+export function AtualizadorPagamento({
+  ativo,
+  consulta,
+}: {
+  ativo: boolean
+  consulta: ConsultaStatusPix
+}) {
+  useAtualizacaoPagamento(ativo, consulta)
   return null
 }
 
