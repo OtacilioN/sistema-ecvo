@@ -16,8 +16,9 @@ transferido pelo provedor.
 - Agregar na mesma wallet os valores configurados de várias modalidades.
 - Enviar `split[].fixedValue` em `POST /payments`; o saldo líquido não distribuído permanece com a ECVO.
 - Exigir que a resposta remota contenha composição compatível antes de expor a cobrança como válida.
-- Nas cobranças de matrícula e de mensalidade, incluindo os ciclos futuros do PIX Automático, admitir uma
-  contingência estreita quando o `POST /payments` com split retorna HTTP 400 `invalid_action`: repetir a
+- Nas cobranças de matrícula, de reativação avulsa e de mensalidade, incluindo os ciclos futuros do PIX
+  Automático, admitir uma contingência quando o `POST /payments` com split retorna HTTP 400
+  `invalid_action`: repetir a
   busca por `externalReference`; se uma cobrança sem split já existir, recuperá-la sem repetir o POST;
   se a busca continuar vazia, marcar os splits ainda `PREPARADO` como `RECUSADO`, auditar a decisão e
   emitir a cobrança sem split. O recebimento permanece como obrigação de repasse manual.

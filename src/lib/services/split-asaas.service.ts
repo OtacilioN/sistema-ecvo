@@ -303,7 +303,7 @@ export async function reconciliarSplitsWebhook(
     const local = await tx.splitPagamentoAsaas.findUnique({
       where: { asaasSplitId: params.splitId },
     })
-    if (local) {
+    if (local && local.motivo !== MOTIVO_CONTINGENCIA_SPLIT_ASAAS) {
       const status = statusEvento ? statusLocalSplitAsaas(statusEvento) : "PENDENTE"
       await tx.splitPagamentoAsaas.update({
         where: { id: local.id },
@@ -329,6 +329,7 @@ export async function reconciliarSplitsWebhook(
     })
     if (
       candidatos.length === 1 &&
+      candidatos[0].motivo !== MOTIVO_CONTINGENCIA_SPLIT_ASAAS &&
       (!candidatos[0].asaasSplitId || candidatos[0].asaasSplitId === params.splitId)
     ) {
       const local = candidatos[0]

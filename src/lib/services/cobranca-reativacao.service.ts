@@ -1,9 +1,10 @@
 import "server-only"
 import { randomUUID } from "node:crypto"
-import type { Prisma } from "@prisma/client"
+import type { CobrancaReativacaoAsaas, Prisma, SplitPagamentoAsaas } from "@prisma/client"
 import {
   type CobrancaAsaas as CobrancaRemotaAsaas,
   criarCobrancaAsaas,
+  erroApiAsaasTemCodigo,
   excluirCobrancaAsaas,
   listarCobrancasAsaas,
   obterCobrancaAsaas,
@@ -18,11 +19,89 @@ import { registrarLog } from "@/lib/services/auditoria.service"
 import { isencaoAtualDoTrancamento } from "@/lib/services/elegibilidade-reativacao.service"
 import { montarRepasseSnapshotMensalidade } from "@/lib/services/financeiro.service"
 import {
+  MOTIVO_CONTINGENCIA_SPLIT_ASAAS,
   payloadSplitAsaas,
   persistirSplitsRemotos,
   prepararSplitsPagamento,
 } from "@/lib/services/split-asaas.service"
 import { chaveCompetencia, dataCivilParaDate, formatarDataInput } from "@/lib/utils/datas"
+
+const PREPARAR_EMISSAO = "PREPARAR_EMISSAO"
+const EMITIR = "EMITIR"
+const COBRANCA_ALTERADA = "A cobrança mudou durante o processamento; atualize a página."
+const SPLIT_INESPERADO =
+  "A cobrança de reativação em contingência recebeu um split; concilie com a gestão."
+
+type ReservaEmissao = Pick<
+  CobrancaReativacaoAsaas,
+  "id" | "ativa" | "status" | "operacaoPendente" | "atualizadoEm"
+>
+
+function emissaoRecusadaPeloAsaas(erro: unknown) {
+  if (!(erro instanceof Error) || erro.name !== "ErroApiAsaas") return false
+  const status = Reflect.get(erro, "status")
+  const codigos = Reflect.get(erro, "codes")
+  return (status === 400 || status === 401) && Array.isArray(codigos) && codigos.length > 0
+}
+
+async function persistirSplitsReativacao(
+  tx: Prisma.TransactionClient,
+  locais: SplitPagamentoAsaas[],
+  remota: Pick<CobrancaRemotaAsaas, "split">,
+) {
+  const splitsAutomaticos = locais.filter(
+    (split) => split.motivo !== MOTIVO_CONTINGENCIA_SPLIT_ASAAS,
+  )
+  if (splitsAutomaticos.length !== locais.length && remota.split?.length) {
+    return { ok: false as const, motivo: SPLIT_INESPERADO }
+  }
+  return persistirSplitsRemotos(tx, splitsAutomaticos, remota)
+}
+
+async function registrarContingenciaSplitReativacao(params: {
+  reserva: ReservaEmissao
+  splitIds: string[]
+  motivo: string
+  autorId: string | null
+}) {
+  return db.$transaction(async (tx) => {
+    const [reservaRenovada] = await tx.cobrancaReativacaoAsaas.updateManyAndReturn({
+      where: { ...params.reserva, asaasPaymentId: null },
+      data: { ultimoErro: params.motivo },
+      select: { atualizadoEm: true },
+    })
+    if (!reservaRenovada) return null
+    const atualizados = await tx.splitPagamentoAsaas.updateMany({
+      where: {
+        id: { in: params.splitIds },
+        cobrancaReativacaoAsaasId: params.reserva.id,
+        status: "PREPARADO",
+        asaasSplitId: null,
+        statusAsaas: null,
+      },
+      data: { status: "RECUSADO", motivo: MOTIVO_CONTINGENCIA_SPLIT_ASAAS },
+    })
+    if (atualizados.count !== params.splitIds.length) {
+      throw new Error("O split mudou durante a contingência; concilie antes de cobrar.")
+    }
+    await registrarLog(
+      {
+        autorId: params.autorId,
+        acao: "PAGAMENTO",
+        entidade: "CobrancaReativacaoAsaas",
+        entidadeId: params.reserva.id,
+        valorAntigo: { splitAutomatico: "PREPARADO", quantidade: atualizados.count },
+        valorNovo: {
+          splitAutomatico: "RECUSADO",
+          repasse: "CONCILIACAO_MANUAL",
+          motivo: MOTIVO_CONTINGENCIA_SPLIT_ASAAS,
+        },
+      },
+      tx,
+    )
+    return reservaRenovada
+  })
+}
 
 /** A cobrança é separada da mensalidade isenta e não altera sua competência nem status. */
 export async function prepararCobrancaReativacaoAvulsa(params: {
@@ -119,7 +198,6 @@ export async function prepararCobrancaReativacaoAvulsa(params: {
         return {
           ok: true as const,
           proprietaria: false as const,
-          nova: false as const,
           cobranca: existente,
         }
       if (existente.status === "CRIANDO" && Date.now() - existente.atualizadoEm.getTime() < 120000)
@@ -127,16 +205,25 @@ export async function prepararCobrancaReativacaoAvulsa(params: {
           ok: false as const,
           motivo: "A cobrança está sendo processada. Tente novamente em instantes.",
         }
-      const retomada = await tx.cobrancaReativacaoAsaas.update({
-        where: { id: existente.id },
-        data: { status: "CRIANDO", operacaoPendente: "EMITIR", ultimoErro: null },
-        include: { splits: true },
+      const [retomada] = await tx.cobrancaReativacaoAsaas.updateManyAndReturn({
+        where: {
+          id: existente.id,
+          ativa: true,
+          status: existente.status,
+          atualizadoEm: existente.atualizadoEm,
+        },
+        data: {
+          status: "CRIANDO",
+          operacaoPendente:
+            existente.operacaoPendente === PREPARAR_EMISSAO ? PREPARAR_EMISSAO : EMITIR,
+        },
+        select: { status: true, operacaoPendente: true, atualizadoEm: true },
       })
+      if (!retomada) return { ok: false as const, motivo: COBRANCA_ALTERADA }
       return {
         ok: true as const,
         proprietaria: true as const,
-        nova: false as const,
-        cobranca: retomada,
+        cobranca: { ...existente, ...retomada },
       }
     }
     const id = randomUUID()
@@ -152,7 +239,7 @@ export async function prepararCobrancaReativacaoAvulsa(params: {
         repasseSnapshot: snapshot as unknown as Prisma.InputJsonValue,
         vencimentoAsaas: dataCivilParaDate(formatarDataInput(new Date())),
         asaasCustomerId: cliente.customerId,
-        operacaoPendente: "EMITIR",
+        operacaoPendente: PREPARAR_EMISSAO,
         externalReference: `ecvo-reativacao:${id}`,
       },
     })
@@ -180,7 +267,6 @@ export async function prepararCobrancaReativacaoAvulsa(params: {
     return {
       ok: true as const,
       proprietaria: true as const,
-      nova: true as const,
       cobranca: { ...cobranca, splits },
     }
   })
@@ -188,6 +274,33 @@ export async function prepararCobrancaReativacaoAvulsa(params: {
   const atual = reserva.cobranca
   if (!reserva.proprietaria)
     return { ok: true as const, cobranca: atual, plano: { nome: atual.planoNome } }
+  const reservaEmissao = {
+    id: atual.id,
+    ativa: true,
+    status: "CRIANDO" as const,
+    operacaoPendente: atual.operacaoPendente,
+    atualizadoEm: atual.atualizadoEm,
+  }
+  let erroAnterior = atual.operacaoPendente === EMITIR ? atual.ultimoErro : null
+  let recusada = false
+  let vencimento = atual.vencimentoAsaas
+  let pagamentoValidado: Pick<CobrancaRemotaAsaas, "id" | "status"> | undefined
+  function validarVinculoRemoto(remota: CobrancaRemotaAsaas) {
+    if (
+      typeof remota.id !== "string" ||
+      !remota.id ||
+      (atual.asaasPaymentId && remota.id !== atual.asaasPaymentId) ||
+      remota.customer !== atual.asaasCustomerId ||
+      remota.externalReference !== atual.externalReference ||
+      remota.billingType !== "PIX" ||
+      !Number.isFinite(remota.value) ||
+      Math.abs(remota.value - Number(atual.valor)) > 0.001 ||
+      remota.dueDate !== formatarDataInput(vencimento)
+    ) {
+      throw new Error("Cobrança divergente; procure a gestão para conciliação.")
+    }
+    return remota
+  }
   try {
     const encontradas = await listarCobrancasAsaas({
       externalReference: atual.externalReference,
@@ -195,31 +308,91 @@ export async function prepararCobrancaReativacaoAvulsa(params: {
     })
     if (encontradas.data.length > 1)
       throw new Error("Mais de uma cobrança corresponde à reativação; concilie com a gestão.")
-    if (!atual.asaasPaymentId && !encontradas.data[0] && !reserva.nova)
-      throw new Error(
-        "Resultado anterior da cobrança incerto; concilie com a gestão antes de emitir outra.",
+    const paymentId = atual.asaasPaymentId ?? encontradas.data[0]?.id
+    let remota: CobrancaRemotaAsaas
+    if (paymentId) {
+      remota = await obterCobrancaAsaas(paymentId)
+      erroAnterior = null
+    } else {
+      if (atual.operacaoPendente !== PREPARAR_EMISSAO)
+        throw new Error(
+          "Resultado anterior da cobrança incerto; concilie com a gestão antes de emitir outra.",
+        )
+      if (atual.asaasCustomerId !== cliente.customerId)
+        throw new Error("Cadastro Asaas divergente; procure a gestão para conciliação.")
+
+      const splitsEnviados = atual.splits.filter(
+        (split) => split.motivo !== MOTIVO_CONTINGENCIA_SPLIT_ASAAS,
       )
-    const remota = atual.asaasPaymentId
-      ? await obterCobrancaAsaas(atual.asaasPaymentId)
-      : encontradas.data[0]
-        ? await obterCobrancaAsaas(encontradas.data[0].id)
-        : await criarCobrancaAsaas({
-            customer: cliente.customerId,
-            billingType: "PIX",
-            value: Number(atual.valor),
-            dueDate: formatarDataInput(atual.vencimentoAsaas),
-            description: `Reativação da matrícula - ${atual.competencia}`,
-            externalReference: atual.externalReference,
-            split: payloadSplitAsaas(atual.splits),
+      const split = payloadSplitAsaas(splitsEnviados)
+      vencimento = dataCivilParaDate(formatarDataInput(new Date()))
+      // Grava a possibilidade de envio antes do POST. Uma interrupção após este ponto exige busca pela referência.
+      const [marcada] = await db.cobrancaReativacaoAsaas.updateManyAndReturn({
+        where: reservaEmissao,
+        data: { operacaoPendente: EMITIR, vencimentoAsaas: vencimento },
+        select: { atualizadoEm: true },
+      })
+      if (!marcada) return { ok: false as const, motivo: COBRANCA_ALTERADA }
+      reservaEmissao.operacaoPendente = EMITIR
+      reservaEmissao.atualizadoEm = marcada.atualizadoEm
+      const dadosCobranca = {
+        customer: cliente.customerId,
+        billingType: "PIX" as const,
+        value: Number(atual.valor),
+        dueDate: formatarDataInput(vencimento),
+        description: `Reativação da matrícula - ${atual.competencia}`,
+        externalReference: atual.externalReference,
+      }
+      const emitir = async (split?: ReturnType<typeof payloadSplitAsaas>) => {
+        try {
+          return await criarCobrancaAsaas({ ...dadosCobranca, split })
+        } catch (erro) {
+          recusada = emissaoRecusadaPeloAsaas(erro)
+          throw erro
+        }
+      }
+      try {
+        remota = await emitir(split)
+      } catch (erro) {
+        if (
+          !split?.length ||
+          !erroApiAsaasTemCodigo(erro, "invalid_action") ||
+          Reflect.get(Object(erro), "status") !== 400
+        )
+          throw erro
+
+        // Confere o resultado do primeiro POST antes de autorizar a contingência de repasse.
+        recusada = false
+        erroAnterior = mensagemErroAsaasSegura(erro)
+        const reconciliadas = await listarCobrancasAsaas({
+          externalReference: atual.externalReference,
+          limit: 2,
+        })
+        if (reconciliadas.data.length > 1) {
+          throw new Error("Mais de uma cobrança corresponde à reativação; concilie com a gestão.")
+        }
+        const recuperada = reconciliadas.data[0]
+          ? await obterCobrancaAsaas(reconciliadas.data[0].id)
+          : null
+        if (recuperada) pagamentoValidado = validarVinculoRemoto(recuperada)
+        if (recuperada?.split?.length) {
+          remota = recuperada
+          erroAnterior = null
+        } else {
+          const renovada = await registrarContingenciaSplitReativacao({
+            reserva: reservaEmissao,
+            splitIds: splitsEnviados.map((item) => item.id),
+            motivo: erroAnterior,
+            autorId: params.autorId,
           })
-    if (
-      remota.customer !== atual.asaasCustomerId ||
-      remota.externalReference !== atual.externalReference ||
-      remota.billingType !== "PIX" ||
-      Math.abs(remota.value - Number(atual.valor)) > 0.001 ||
-      remota.dueDate !== formatarDataInput(atual.vencimentoAsaas)
-    )
-      throw new Error("Cobrança divergente; procure a gestão para conciliação.")
+          if (!renovada) return { ok: false as const, motivo: COBRANCA_ALTERADA }
+          reservaEmissao.atualizadoEm = renovada.atualizadoEm
+          erroAnterior = null
+          remota = recuperada ?? (await emitir())
+        }
+      }
+    }
+    pagamentoValidado = validarVinculoRemoto(remota)
     if (remota.status !== "PENDING" && remota.status !== "OVERDUE") {
       if (eventoPagamentoParaStatusAsaas(remota.status))
         await processarWebhookAsaas({
@@ -236,10 +409,15 @@ export async function prepararCobrancaReativacaoAvulsa(params: {
         where: { id: atual.id },
         include: { splits: true },
       })
-      const splits = await persistirSplitsRemotos(tx, registro.splits, remota)
+      if (
+        !registro.ativa ||
+        registro.status !== reservaEmissao.status ||
+        registro.operacaoPendente !== reservaEmissao.operacaoPendente ||
+        registro.atualizadoEm.getTime() !== reservaEmissao.atualizadoEm.getTime()
+      )
+        throw new Error(COBRANCA_ALTERADA)
+      const splits = await persistirSplitsReativacao(tx, registro.splits, remota)
       if (!splits.ok) throw new Error(splits.motivo)
-      if (!registro.ativa || registro.status !== "CRIANDO")
-        throw new Error("A cobrança mudou durante o processamento; concilie com a gestão.")
       return tx.cobrancaReativacaoAsaas.update({
         where: { id: atual.id },
         data: {
@@ -257,8 +435,20 @@ export async function prepararCobrancaReativacaoAvulsa(params: {
   } catch (erro) {
     const motivo = mensagemErroAsaasSegura(erro)
     await db.cobrancaReativacaoAsaas.updateMany({
-      where: { id: atual.id, status: "CRIANDO" },
-      data: { status: "ERRO", ultimoErro: motivo },
+      where: reservaEmissao,
+      data: {
+        status: recusada ? "RECUSADA" : "ERRO",
+        operacaoPendente: pagamentoValidado
+          ? EMITIR
+          : recusada
+            ? PREPARAR_EMISSAO
+            : reservaEmissao.operacaoPendente,
+        ...(pagamentoValidado && {
+          asaasPaymentId: pagamentoValidado.id,
+          statusAsaas: pagamentoValidado.status,
+        }),
+        ultimoErro: erroAnterior ?? motivo,
+      },
     })
     return { ok: false as const, motivo }
   }
@@ -329,7 +519,7 @@ export async function aplicarPagamentoCobrancaReativacao(
     }
   }
   const remota = { split: pagamento.split }
-  const splits = await persistirSplitsRemotos(tx, cobranca.splits, remota)
+  const splits = await persistirSplitsReativacao(tx, cobranca.splits, remota)
   if (!splits.ok) return { ok: false as const, motivo: splits.motivo }
   if (webhook.event === "PAYMENT_RECEIVED" && cobranca.status !== "RECEBIDA") {
     if (cobranca.status === "ESTORNADA") return { ok: true as const }
@@ -643,7 +833,7 @@ export async function reconciliarCobrancasReativacao(params: { limite?: number }
         { status: { in: ["CRIANDO", "CANCELANDO"] }, atualizadoEm: { lt: limiteReserva } },
         {
           status: "ERRO",
-          operacaoPendente: { in: ["EMITIR", "CANCELAR"] },
+          operacaoPendente: { in: [PREPARAR_EMISSAO, EMITIR, "CANCELAR"] },
           atualizadoEm: { lt: limiteConsulta },
         },
       ],
@@ -663,7 +853,9 @@ export async function reconciliarCobrancasReativacao(params: { limite?: number }
       const resultado =
         cobranca.status === "CANCELANDO" || cobranca.operacaoPendente === "CANCELAR"
           ? await cancelarCobrancaReativacaoAvulsa({ alunoId: cobranca.alunoId, autorId: null })
-          : cobranca.status === "CRIANDO" || cobranca.operacaoPendente === "EMITIR"
+          : cobranca.status === "CRIANDO" ||
+              cobranca.operacaoPendente === PREPARAR_EMISSAO ||
+              cobranca.operacaoPendente === EMITIR
             ? await prepararCobrancaReativacaoAvulsa({ alunoId: cobranca.alunoId, autorId: null })
             : await verificarPagamentoCobrancaReativacao({
                 alunoId: cobranca.alunoId,

@@ -4,15 +4,9 @@ import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { exigirAlunoTrancado } from "@/lib/auth/dal"
 import { db } from "@/lib/db"
-import {
-  gerarCobrancaPixMensal,
-  verificarPagamentoReativacaoAsaas,
-} from "@/lib/services/asaas.service"
-import {
-  prepararCobrancaReativacaoAvulsa,
-  verificarPagamentoCobrancaReativacao,
-} from "@/lib/services/cobranca-reativacao.service"
-import { prepararMensalidadeReativacao } from "@/lib/services/matricula-trancada.service"
+import { verificarPagamentoReativacaoAsaas } from "@/lib/services/asaas.service"
+import { verificarPagamentoCobrancaReativacao } from "@/lib/services/cobranca-reativacao.service"
+import { emitirPixReativacao } from "@/lib/services/pix-reativacao.service"
 
 export type EstadoReativacao = { erro?: string; mensagem?: string } | undefined
 
@@ -21,22 +15,11 @@ export async function acaoPrepararReativacao(
   _formData: FormData,
 ): Promise<EstadoReativacao> {
   const { alunoId, usuario } = await exigirAlunoTrancado()
-  const resultado = await prepararMensalidadeReativacao({ alunoId, autorId: usuario.id })
-  if (!resultado.ok) {
-    if (!("exigeCobrancaAvulsa" in resultado && resultado.exigeCobrancaAvulsa))
-      return { erro: resultado.motivo }
-    const cobranca = await prepararCobrancaReativacaoAvulsa({ alunoId, autorId: usuario.id })
-    if (!cobranca.ok) return { erro: cobranca.motivo }
-    revalidatePath("/reativar-matricula")
-    return { mensagem: "PIX atualizado. A matrícula será reativada após o recebimento." }
-  }
-  const cobranca = await gerarCobrancaPixMensal({
-    alunoId,
-    autorId: usuario.id,
-    mensalidadeId: resultado.mensalidade.id,
-  })
+  const cobranca = await emitirPixReativacao({ alunoId, autorId: usuario.id })
   revalidatePath("/reativar-matricula")
   if (!cobranca.ok) return { erro: cobranca.motivo }
+  if (!cobranca.pixCopiaECola || !cobranca.qrCodeExpiraEm || cobranca.qrCodeExpiraEm <= new Date())
+    return { erro: "O QR Code do PIX ainda não está disponível." }
   return { mensagem: "PIX atualizado. A matrícula será reativada após o recebimento." }
 }
 

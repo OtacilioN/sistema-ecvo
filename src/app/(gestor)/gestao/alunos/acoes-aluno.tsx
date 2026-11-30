@@ -8,6 +8,7 @@ import {
   LockKeyhole,
   Pencil,
   Plus,
+  QrCode,
   Trash2,
   UnlockKeyhole,
   WalletCards,
@@ -30,6 +31,7 @@ import { FormAluno } from "./form-aluno"
 import { FormDadosAluno } from "./form-dados-aluno"
 import { FormDestrancamento } from "./form-destrancamento"
 import { FormDocumentoAluno } from "./form-documento-aluno"
+import { FormPixReativacao } from "./form-pix-reativacao"
 
 type Modalidade = { id: string; nome: string }
 type Plano = {
@@ -150,6 +152,7 @@ type Painel =
   | "documento"
   | "trancar"
   | "destrancar"
+  | "pixReativacao"
   | "excluir"
   | null
 
@@ -235,6 +238,17 @@ export function AcoesAluno({
                   Anexar documento
                 </ItemMenu>
                 <SeparadorMenu />
+                {aluno.status === "TRANCADO" && (
+                  <ItemMenu
+                    icone={QrCode}
+                    onClick={() => {
+                      fecharMenu()
+                      setPainel("pixReativacao")
+                    }}
+                  >
+                    Gerar PIX de reativação
+                  </ItemMenu>
+                )}
                 {aluno.status === "TRANCADO" && aluno.tipo === "MENSALISTA" && (
                   <ItemMenu
                     icone={UnlockKeyhole}
@@ -360,6 +374,12 @@ export function AcoesAluno({
       </Dialog>
 
       {painel === "trancar" && <DialogTrancarAluno aluno={aluno} aoFechar={fechar} />}
+
+      {painel === "pixReativacao" && podeAdministrar && aluno.status === "TRANCADO" && (
+        <Dialog aberto aoFechar={fechar} titulo="Gerar PIX de reativação" descricao={aluno.nome}>
+          <FormPixReativacao alunoId={aluno.id} aoFechar={fechar} />
+        </Dialog>
+      )}
 
       {painel === "destrancar" && podeAdministrar && (
         <Dialog aberto aoFechar={fechar} titulo="Destrancar com pagamento" descricao={aluno.nome}>

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 vi.mock("server-only", () => ({}))
 
 import {
+  MOTIVO_CONTINGENCIA_SPLIT_ASAAS,
   payloadSplitAsaas,
   persistirSplitsRemotos,
   prepararSplitsPagamento,
@@ -384,6 +385,32 @@ describe("split de pagamento Asaas", () => {
       where: { id: "split-outro" },
       data: expect.objectContaining({ asaasSplitId: "remoto-outro", status: "PENDENTE" }),
     })
+  })
+
+  it("não atribui um split remoto a um repasse em contingência pela cobrança", async () => {
+    const update = vi.fn()
+    const tx = {
+      splitPagamentoAsaas: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "split-manual",
+            status: "RECUSADO",
+            asaasSplitId: null,
+            motivo: MOTIVO_CONTINGENCIA_SPLIT_ASAAS,
+          },
+        ]),
+        update,
+      },
+    } as never
+    expect(
+      await reconciliarSplitsWebhook(tx, {
+        evento: "PAYMENT_SPLIT_DONE",
+        splitId: "split-inesperado",
+        asaasPaymentId: "pay_1",
+      }),
+    ).toEqual([])
+    expect(update).not.toHaveBeenCalled()
   })
 
   it.each([
