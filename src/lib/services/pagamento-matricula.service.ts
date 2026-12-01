@@ -1576,6 +1576,7 @@ async function concluirConversaoAulaAvulsa(
   const mensalidade = await obterOuCriarMensalidadeNaTransacao(tx, {
     alunoId: aluno.id,
     competencia: cobranca.competencia,
+    notificarDisponibilidade: false,
   })
   if (!mensalidade.ok) throw new Error(mensalidade.motivo)
   if (!mensalidade.criada) {

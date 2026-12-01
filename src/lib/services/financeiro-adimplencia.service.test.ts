@@ -280,6 +280,19 @@ describe("snapshots e recebimentos de novas mensalidades", () => {
     expect(tx.mensalidade.create).not.toHaveBeenCalled()
   })
 
+  it("permite criar a mensalidade sem aviso de disponibilidade para a quitação na mesma transação", async () => {
+    const { tx } = clienteFinanceiro()
+
+    const resultado = await obterOuCriarMensalidadeNaTransacao(tx as never, {
+      alunoId: "aluno-1",
+      competencia: "2026-11",
+      notificarDisponibilidade: false,
+    })
+
+    expect(resultado).toMatchObject({ ok: true, criada: true })
+    expect(tx.configuracaoAcademia.findUnique).not.toHaveBeenCalled()
+  })
+
   it.each([
     { pagoEm: "2026-11-11T02:59:59.999Z", valorPago: 100 },
     { pagoEm: "2026-11-11T03:00:00Z", valorPago: 120 },

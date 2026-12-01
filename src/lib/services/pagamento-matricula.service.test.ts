@@ -1791,6 +1791,7 @@ describe("conversão do complemento confirmado por consulta ao Asaas", () => {
     expect(mocks.obterOuCriarMensalidadeNaTransacao).toHaveBeenCalledWith(mocks.tx, {
       alunoId: "aluno-1",
       competencia: "2026-09",
+      notificarDisponibilidade: false,
     })
     expect(mocks.tx.mensalidade.update).toHaveBeenNthCalledWith(1, {
       where: { id: "mensalidade-1" },
@@ -1813,6 +1814,10 @@ describe("conversão do complemento confirmado por consulta ao Asaas", () => {
     expect(mocks.tx.cobrancaAsaas.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ valorCobrado: new Prisma.Decimal(80), status: "RECEBIDA" }),
     })
+    expect(mocks.criarNotificacao).toHaveBeenCalledExactlyOnceWith(
+      mocks.tx,
+      expect.objectContaining({ titulo: "Mensalidade fechada" }),
+    )
     expect(mocks.registrarLog).toHaveBeenCalledWith(
       expect.objectContaining({
         justificativa: "Conversão da aula avulsa confirmada por consulta ao Asaas.",

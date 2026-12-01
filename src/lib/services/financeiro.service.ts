@@ -1349,6 +1349,7 @@ export async function obterOuCriarMensalidadeNaTransacao(
     competencia: string
     autorId?: string
     somenteOperacional?: boolean
+    notificarDisponibilidade?: boolean
   },
 ) {
   if (params.somenteOperacional) {
@@ -1468,12 +1469,14 @@ export async function obterOuCriarMensalidadeNaTransacao(
     )
   }
 
-  await criarNotificacao(tx, {
-    usuarioId: aluno.usuarioId,
-    tipo: "FINANCEIRO",
-    titulo: "Nova mensalidade disponível",
-    mensagem: `Mensalidade de ${formatarCompetencia(criada.competencia)}: ${formatarBRL(Number(criada.valor))}. Vencimento em ${formatarData(criada.vencimento)}.`,
-  })
+  if (params.notificarDisponibilidade !== false) {
+    await criarNotificacao(tx, {
+      usuarioId: aluno.usuarioId,
+      tipo: "FINANCEIRO",
+      titulo: "Nova mensalidade disponível",
+      mensagem: `Mensalidade de ${formatarCompetencia(criada.competencia)}: ${formatarBRL(Number(criada.valor))}. Vencimento em ${formatarData(criada.vencimento)}.`,
+    })
+  }
 
   return { ok: true as const, mensalidade: criada, criada: true }
 }
