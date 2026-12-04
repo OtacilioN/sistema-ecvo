@@ -335,3 +335,36 @@ describe("montarRankingOfensivas", () => {
     expect(ranking.map((linha) => linha.alunoId)).toEqual(["ana", "bia"])
   })
 })
+
+describe("exclusão do Kickboxing Infantil da classificação", () => {
+  const infantil = { id: "infantil", nome: " Kickboxing INFANTIL ", graduacaoNome: null }
+  const adulto = { id: "adulto", nome: "Boxe e Kickboxing", graduacaoNome: null }
+  const alunos = [
+    { id: "crianca", nome: "Aluno Infantil", modalidades: [infantil] },
+    { id: "misto", nome: "Aluno Misto", modalidades: [infantil, adulto] },
+    { id: "adulto", nome: "Aluno Adulto", modalidades: [adulto] },
+  ]
+
+  it("remove matrículas no infantil antes de atribuir posições, inclusive em outras modalidades", () => {
+    const estados = calcularOfensivas(
+      [
+        presenca("crianca", "2026-12-01", infantil.id),
+        presenca("crianca", "2026-12-04", infantil.id),
+        presenca("misto", "2026-12-01", adulto.id),
+        presenca("misto", "2026-12-04", adulto.id),
+        presenca("adulto", "2026-12-04", adulto.id),
+      ],
+      "2026-12-04",
+    )
+    const esperado = [{ alunoId: "adulto", posicao: 1, maximoDias: 1 }]
+
+    expect(montarRankingOfensivas({ alunos, estados })).toMatchObject(esperado)
+    expect(montarRankingOfensivas({ alunos, estados, modalidadeId: adulto.id })).toMatchObject(
+      esperado,
+    )
+    expect(montarRankingOfensivas({ alunos, estados, modalidadeId: infantil.id })).toEqual([])
+    expect(estados).toEqual(
+      expect.arrayContaining([expect.objectContaining({ alunoId: "crianca", maximoDias: 4 })]),
+    )
+  })
+})
