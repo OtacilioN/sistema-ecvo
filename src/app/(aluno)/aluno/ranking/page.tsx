@@ -35,7 +35,11 @@ export default async function RankingOfensivas({ searchParams }: { searchParams:
   const modalidadeSelecionada = dados.modalidades.find(
     (modalidade) => modalidade.id === dados.modalidadeId,
   )
-  const referenciaPessoal = dados.linhaAlunoGeral
+  const referenciaPessoal =
+    dados.linhaAlunoGeral ??
+    [...dados.estadosAluno].sort(
+      (a, b) => b.maximoDias - a.maximoDias || b.diasAtuais - a.diasAtuais,
+    )[0]
 
   return (
     <div className="space-y-5">
@@ -70,8 +74,11 @@ export default async function RankingOfensivas({ searchParams }: { searchParams:
           <div className="rounded-lg border border-orange-500/25 bg-card/80 px-5 py-3 text-center">
             <p className="text-xs uppercase tracking-wide text-muted-foreground">Posição geral</p>
             <p className="mt-1 text-3xl font-black tabular-nums">
-              {referenciaPessoal ? `${referenciaPessoal.posicao}º` : "—"}
+              {dados.linhaAlunoGeral ? `${dados.linhaAlunoGeral.posicao}º` : "—"}
             </p>
+            {!dados.linhaAlunoGeral && (
+              <p className="mt-1 text-xs text-muted-foreground">Fora da classificação</p>
+            )}
           </div>
         </CardContent>
       </Card>

@@ -41,6 +41,11 @@ type AlunoRanking = {
 
 const UM_DIA_MS = 86_400_000
 
+// A modalidade continua ativa para check-in e acompanhamento individual.
+function participaDoRanking(modalidade: { nome: string }): boolean {
+  return modalidade.nome.trim().toLocaleLowerCase("pt-BR") !== "kickboxing infantil"
+}
+
 // Marco civil do ranking atual. Check-ins anteriores permanecem no histórico de presença/horas,
 // mas não formam dias ativos, ofensivas ou recordes neste novo ciclo.
 export const INICIO_RANKING_OFENSIVAS = "2026-08-31"
@@ -332,6 +337,8 @@ export function montarRankingOfensivas(params: {
   const linhas: LinhaRankingOfensiva[] = []
 
   for (const aluno of params.alunos) {
+    if (aluno.modalidades.some((modalidade) => !participaDoRanking(modalidade))) continue
+
     const modalidades = params.modalidadeId
       ? aluno.modalidades.filter((modalidade) => modalidade.id === params.modalidadeId)
       : aluno.modalidades
@@ -425,7 +432,10 @@ export async function listarRankingOfensivas(params: {
   }))
   const hoje = formatarDataInput(params.agora ?? new Date())
   const estados = calcularOfensivas(presencas, hoje)
-  const filtroValido = modalidades.some((modalidade) => modalidade.id === params.modalidadeId)
+  const modalidadesDoRanking = modalidades.filter(participaDoRanking)
+  const filtroValido = modalidadesDoRanking.some(
+    (modalidade) => modalidade.id === params.modalidadeId,
+  )
     ? params.modalidadeId
     : undefined
   const ranking = montarRankingOfensivas({ alunos, estados, modalidadeId: filtroValido })
@@ -446,7 +456,7 @@ export async function listarRankingOfensivas(params: {
     : []
 
   return {
-    modalidades,
+    modalidades: modalidadesDoRanking,
     modalidadeId: filtroValido,
     ranking,
     linhaAlunoAtual: ranking.find((linha) => linha.alunoId === params.alunoAtualId) ?? null,

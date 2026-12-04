@@ -211,6 +211,7 @@ RF-053.3 a RF-053.5 é uma extensão posterior incorporada ao produto.
 - **RF-039.4** O aluno consulta um ranking geral da academia, rankings por modalidade e sua posição.
   Cada ranking classifica pela maior ofensiva histórica. No ranking geral vale o maior recorde do aluno
   entre suas modalidades, sem somá-las; quebrar a ofensiva atual não reduz sua pontuação no ranking.
+  Alunos matriculados no Kickboxing Infantil não integram a classificação; seus check-ins e ofensivas individuais são preservados.
 - **RF-039.5** O ciclo atual do ranking de ofensivas começa em **31/08/2026**. Check-ins de
   30/08/2026 ou anteriores permanecem no histórico de presença e horas, mas não formam dias ativos,
   ofensivas ou recordes desse ranking.
