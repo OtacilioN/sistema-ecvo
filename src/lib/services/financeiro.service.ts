@@ -11,6 +11,13 @@ import {
 import { STATUS_ALUNO_OPERACIONAIS } from "@/lib/alunos/status"
 import { db } from "@/lib/db"
 import { resumoAdimplencia } from "@/lib/financeiro/adimplencia"
+import {
+  competenciasParaAdiantar,
+  MOTIVO_ANTECIPACAO_PIX_AUTOMATICO,
+  MOTIVO_ANTECIPACAO_PLANO,
+  planoPermiteAdiantamento,
+  STATUS_PIX_AUTOMATICO_EM_ANDAMENTO,
+} from "@/lib/financeiro/antecipacao"
 import { CUSTOS_FIXOS_PADRAO, totalizarCustosFixos } from "@/lib/financeiro/custos-fixos"
 import { vencimentoDaCompetencia } from "@/lib/financeiro/vencimento"
 import { gerarAvisosDiariosAdimplencia } from "@/lib/services/adimplencia.service"
@@ -1338,8 +1345,28 @@ async function obterOuCriarMensalidade(params: {
   competencia: string
   autorId?: string
   somenteOperacional?: boolean
+  agora?: Date
 }) {
   return db.$transaction((tx) => obterOuCriarMensalidadeNaTransacao(tx, params))
+}
+
+export async function prepararMensalidadeAntecipada(params: {
+  alunoId: string
+  competencia: string
+  autorId: string
+  agora?: Date
+}) {
+  if (!competenciasParaAdiantar(params.agora).includes(params.competencia)) {
+    return { ok: false as const, motivo: "Selecione o mês atual ou um dos dois próximos meses." }
+  }
+  return db.$transaction((tx) =>
+    obterOuCriarMensalidadeNaTransacao(tx, {
+      ...params,
+      somenteOperacional: true,
+      notificarDisponibilidade: false,
+      antecipacao: true,
+    }),
+  )
 }
 
 export async function obterOuCriarMensalidadeNaTransacao(
@@ -1350,6 +1377,8 @@ export async function obterOuCriarMensalidadeNaTransacao(
     autorId?: string
     somenteOperacional?: boolean
     notificarDisponibilidade?: boolean
+    antecipacao?: boolean
+    agora?: Date
   },
 ) {
   if (params.somenteOperacional) {
@@ -1394,6 +1423,20 @@ export async function obterOuCriarMensalidadeNaTransacao(
     },
   })
   if (!aluno) return { ok: false as const, motivo: "Aluno não encontrado." }
+  if (params.antecipacao) {
+    if (!planoPermiteAdiantamento(aluno.plano)) {
+      return { ok: false as const, motivo: MOTIVO_ANTECIPACAO_PLANO }
+    }
+    if (
+      aluno.tipoCobrancaPix !== "MENSAL" ||
+      (await tx.contratoPixAutomatico.findFirst({
+        where: { alunoId: aluno.id, status: { in: [...STATUS_PIX_AUTOMATICO_EM_ANDAMENTO] } },
+        select: { id: true },
+      }))
+    ) {
+      return { ok: false as const, motivo: MOTIVO_ANTECIPACAO_PIX_AUTOMATICO }
+    }
+  }
   if (!aluno.plano) {
     return {
       ok: false as const,
@@ -1424,17 +1467,20 @@ export async function obterOuCriarMensalidadeNaTransacao(
       alunoId: aluno.id,
       planoId: plano.id,
       competencia: params.competencia,
-      valor: resumoAdimplencia({
-        status: "EM_ABERTO",
-        vencimento: vencimentoDaCompetencia(
-          params.competencia,
-          aluno.diaVencimento,
-          aluno.vencimentoMesSeguinte,
-        ),
-        valor: plano.valor,
-        valorBase: plano.valorBase ?? plano.valor,
-        valorComDesconto: plano.valor,
-      }).valorAtual,
+      valor: resumoAdimplencia(
+        {
+          status: "EM_ABERTO",
+          vencimento: vencimentoDaCompetencia(
+            params.competencia,
+            aluno.diaVencimento,
+            aluno.vencimentoMesSeguinte,
+          ),
+          valor: plano.valor,
+          valorBase: plano.valorBase ?? plano.valor,
+          valorComDesconto: plano.valor,
+        },
+        params.agora,
+      ).valorAtual,
       valorBase: plano.valorBase ?? plano.valor,
       valorComDesconto: plano.valor,
       vencimento: vencimentoDaCompetencia(
@@ -1553,6 +1599,7 @@ export async function gerarMensalidadesParaLembrete(params?: { agora?: Date }) {
       alunoId: aluno.id,
       competencia,
       somenteOperacional: true,
+      agora,
     })
     if (!resultado.ok) puladas.push({ alunoId: aluno.id, motivo: resultado.motivo })
     else if (resultado.criada) criadas++

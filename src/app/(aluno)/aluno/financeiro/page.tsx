@@ -7,14 +7,21 @@ import { situacaoConversaoAulaAvulsa } from "@/lib/aula-avulsa"
 import { exigirAluno } from "@/lib/auth/dal"
 import { db } from "@/lib/db"
 import { resumoAdimplencia } from "@/lib/financeiro/adimplencia"
+import { competenciasParaAdiantar, planoPermiteAdiantamento } from "@/lib/financeiro/antecipacao"
 import { versaoStatusPix } from "@/lib/financeiro/status-pix"
-import { rotuloVencimentoMensalidade } from "@/lib/financeiro/vencimento"
+import { rotuloVencimentoMensalidade, vencimentoDaCompetencia } from "@/lib/financeiro/vencimento"
 import { mensalistaAdimplente, statusMensalidadeEfetivo } from "@/lib/services/financeiro.service"
 import {
   obterConversaoAulaAvulsa,
   pixCobrancaMatriculaDisponivel,
 } from "@/lib/services/pagamento-matricula.service"
-import { chaveCompetencia, formatarData, formatarDataHora } from "@/lib/utils/datas"
+import {
+  chaveCompetencia,
+  formatarCompetencia,
+  formatarData,
+  formatarDataHora,
+  inicioDoDiaAcademia,
+} from "@/lib/utils/datas"
 import { formatarBRL } from "@/lib/utils/formato"
 import { FecharMensalidadeAulaAvulsa } from "./fechar-mensalidade-aula-avulsa"
 import { CancelarPixAutomatico, PagamentoPix, ProgramarPixRecorrente } from "./pagamento-pix"
@@ -58,14 +65,20 @@ export default async function Page() {
   if (!aluno) return null
 
   const agora = new Date()
+  const competenciaAtual = chaveCompetencia(agora)
+  const limiteLembrete = inicioDoDiaAcademia(agora).getTime() + 5 * 86_400_000
   const temMensalidadeInterna = Boolean(aluno.planoId)
   const adimplente = temMensalidadeInterna ? mensalistaAdimplente(aluno.mensalidades, agora) : true
   const tipoSomenteExterno =
     !temMensalidadeInterna && (aluno.tipo === "WELLHUB" || aluno.tipo === "TOTALPASS")
   const mensalidadePendente = [...aluno.mensalidades]
     .sort((a, b) => a.vencimento.getTime() - b.vencimento.getTime())
-    .find((mensalidade) =>
-      ["EM_ABERTO", "VENCIDA"].includes(statusMensalidadeEfetivo(mensalidade, agora)),
+    .find(
+      (mensalidade) =>
+        (mensalidade.competencia <= competenciaAtual ||
+          mensalidade.contratoPixAutomaticoId ||
+          inicioDoDiaAcademia(mensalidade.vencimento).getTime() <= limiteLembrete) &&
+        ["EM_ABERTO", "VENCIDA"].includes(statusMensalidadeEfetivo(mensalidade, agora)),
     )
   const mensalidadesComResumo = aluno.mensalidades.map((mensalidade) => ({
     mensalidade,
@@ -114,6 +127,63 @@ export default async function Page() {
       ((contratoPixAutomatico.status === "CRIANDO" && !contratoCriandoExpirado) ||
         ["PENDENTE_AUTORIZACAO", "ATIVO", "CANCELANDO"].includes(contratoPixAutomatico.status)),
   )
+  const plano = aluno.plano
+  const adiantamentoDisponivel =
+    plano && planoPermiteAdiantamento(plano) && ["ATIVO", "INADIMPLENTE"].includes(aluno.status)
+  const adiantamentoBloqueado =
+    contratoAutomaticoEmAndamento ||
+    contratoPixAutomatico?.status === "CRIANDO" ||
+    aluno.tipoCobrancaPix !== "MENSAL"
+  const mensalidadesParaAdiantar =
+    adiantamentoDisponivel && !adiantamentoBloqueado
+      ? (
+          await Promise.all(
+            competenciasParaAdiantar(agora).map(async (competencia) => {
+              const mensalidade = aluno.mensalidades.find(
+                (item) => item.competencia === competencia,
+              )
+              if (mensalidade && !["EM_ABERTO", "VENCIDA"].includes(mensalidade.status)) return null
+              const vencimento =
+                mensalidade?.vencimento ??
+                vencimentoDaCompetencia(
+                  competencia,
+                  aluno.diaVencimento,
+                  aluno.vencimentoMesSeguinte,
+                )
+              const resumo = resumoAdimplencia(
+                mensalidade ?? {
+                  status: "EM_ABERTO",
+                  vencimento,
+                  valor: plano.valor,
+                  valorBase: plano.valorBase ?? plano.valor,
+                  valorComDesconto: plano.valor,
+                },
+                agora,
+              )
+              const cobranca = mensalidade?.cobrancasAsaas[0]
+              const pixCopiaECola =
+                cobranca?.tipo === "PIX_MENSAL" &&
+                cobranca.ativa &&
+                ["PENDENTE", "VENCIDA"].includes(cobranca.status) &&
+                cobranca.qrCodeExpiraEm &&
+                cobranca.qrCodeExpiraEm > agora &&
+                Math.abs(Number(cobranca.valorCobrado ?? mensalidade?.valor) - resumo.valorAtual) <
+                  0.001
+                  ? cobranca.pixCopiaECola
+                  : null
+              return {
+                competencia,
+                vencimento,
+                resumo,
+                pixCopiaECola,
+                qrCodeDataUrl: pixCopiaECola
+                  ? await QRCode.toDataURL(pixCopiaECola, { margin: 1 })
+                  : null,
+              }
+            }),
+          )
+        ).filter((item) => item !== null)
+      : []
   const qrAutomaticoValido = Boolean(
     contratoPixAutomatico?.status === "PENDENTE_AUTORIZACAO" &&
       contratoPixAutomatico.pixCopiaECola &&
@@ -484,6 +554,56 @@ export default async function Page() {
               )}
           </CardContent>
         </Card>
+      )}
+
+      {adiantamentoDisponivel && (adiantamentoBloqueado || mensalidadesParaAdiantar.length > 0) && (
+        <details className="rounded-lg border border-border bg-card">
+          <summary className="cursor-pointer rounded-lg px-4 py-3 text-sm font-medium focus-visible:outline-2">
+            Adiantar mensalidades
+          </summary>
+          <div className="space-y-4 px-4 pb-4">
+            {adiantamentoBloqueado ? (
+              <p className="text-sm text-muted-foreground">
+                O adiantamento não está disponível enquanto houver Pix Automático em andamento. As
+                cobranças programadas continuam normalmente.
+              </p>
+            ) : (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Pague o mês atual e até os dois próximos. Cada mês tem um Pix separado.
+                </p>
+                <ul className="space-y-3">
+                  {mensalidadesParaAdiantar.map(
+                    ({ competencia, vencimento, resumo, pixCopiaECola, qrCodeDataUrl }) => (
+                      <li
+                        key={competencia}
+                        className="space-y-3 rounded-md border border-border p-3"
+                      >
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                          <strong>{formatarCompetencia(competencia)}</strong>
+                          <span className="font-medium">{formatarBRL(resumo.valorAtual)}</span>
+                        </div>
+                        <p className="text-sm text-muted-foreground">
+                          Vencimento em {formatarData(vencimento)}.
+                          {resumo.temDesconto &&
+                            (resumo.descontoAtivo
+                              ? ` Com desconto até ${formatarData(resumo.ultimoDiaComDesconto)}.`
+                              : " Sem desconto de adimplência.")}
+                        </p>
+                        <PagamentoPix
+                          competenciaAntecipada={competencia}
+                          pixCopiaECola={pixCopiaECola}
+                          qrCodeDataUrl={qrCodeDataUrl}
+                          rotuloAcao={`Gerar Pix de ${formatarCompetencia(competencia)}`}
+                        />
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </>
+            )}
+          </div>
+        </details>
       )}
 
       <Card>

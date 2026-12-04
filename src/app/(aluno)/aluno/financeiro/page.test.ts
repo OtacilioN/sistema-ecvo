@@ -29,10 +29,15 @@ vi.mock("./pagamento-pix", () => ({
       { "data-testid": "programar-pix", "data-ciclos": props.totalCiclosInicial ?? 3 },
       props.rotuloAcao ?? "Programar PIX recorrente",
     ),
-  PagamentoPix: (props: { pixCopiaECola?: string | null; qrCodeDataUrl?: string | null }) =>
+  PagamentoPix: (props: {
+    pixCopiaECola?: string | null
+    qrCodeDataUrl?: string | null
+    competenciaAntecipada?: string
+  }) =>
     createElement("div", {
       "data-testid": "pagamento-pix",
       "data-pix": props.pixCopiaECola ?? "",
+      "data-antecipacao": props.competenciaAntecipada,
       "data-qr": props.qrCodeDataUrl ?? "",
     }),
 }))
@@ -60,6 +65,8 @@ function alunoFinanceiro(params?: {
     cpf: "12345678901",
     responsavel: null,
     tipo: "MENSALISTA",
+    tipoCobrancaPix: "MENSAL",
+    vencimentoMesSeguinte: false,
     status: params?.statusAluno ?? "ATIVO",
     planoId: "plano-1",
     plano: {
@@ -68,6 +75,7 @@ function alunoFinanceiro(params?: {
       valor: params?.valorPlano ?? 100,
       valorBase: params?.valorBasePlano ?? 120,
       periodicidade: "MENSAL",
+      familia: false,
       ativo: true,
     },
     diaVencimento: 10,
@@ -324,5 +332,54 @@ describe("aviso de desconto no financeiro do aluno", () => {
     expect(valorMensalidade).toContain("100,00")
     expect(valorMensalidade).not.toContain("120,00")
     expect(mocks.qrCode).not.toHaveBeenCalled()
+  })
+})
+
+describe("adiantamento no financeiro do aluno", () => {
+  it("oferece as três competências no controle secundário sem gerar cobrança ao abrir a página", async () => {
+    vi.setSystemTime(new Date("2026-12-04T12:00:00Z"))
+    const aluno = alunoFinanceiro({ paga: true })
+    mocks.aluno.mockResolvedValue({ ...aluno, mensalidades: [] })
+    const { html } = await renderizar()
+    expect(html).toContain("Adiantar mensalidades")
+    expect(html).toContain('data-antecipacao="2026-12"')
+    expect(html).toContain('data-antecipacao="2027-01"')
+    expect(html).toContain('data-antecipacao="2027-02"')
+    expect(html).not.toContain('data-antecipacao="2027-03"')
+    expect(html).not.toContain("Pagar mensalidade via PIX")
+    expect(mocks.qrCode).not.toHaveBeenCalled()
+  })
+
+  it("não oferece o mês quitado e deixa a mensalidade adiantada fora do fluxo principal", async () => {
+    const aluno = alunoFinanceiro({ paga: true })
+    const atual = aluno.mensalidades[0]
+    mocks.aluno.mockResolvedValue({
+      ...aluno,
+      mensalidades: [
+        atual,
+        {
+          ...atual,
+          id: "dezembro",
+          competencia: "2026-12",
+          vencimento: new Date("2026-12-10T12:00:00Z"),
+          status: "EM_ABERTO",
+          cobrancasAsaas: [],
+        },
+      ],
+    })
+    const { html } = await renderizar()
+    expect(html).not.toContain('data-antecipacao="2026-11"')
+    expect(html).toContain('data-antecipacao="2026-12"')
+    expect(html).toContain('data-antecipacao="2027-01"')
+    expect(html).not.toContain("Pagar mensalidade via PIX")
+  })
+
+  it("explica o bloqueio para Pix Automático e não oferece Pix avulso por competência", async () => {
+    mocks.aluno.mockResolvedValue(
+      alunoFinanceiro({ contrato: { status: "ATIVO", totalCiclos: 3 } }),
+    )
+    const { html } = await renderizar()
+    expect(html).toContain("enquanto houver Pix Automático em andamento")
+    expect(html).not.toContain("data-antecipacao")
   })
 })
