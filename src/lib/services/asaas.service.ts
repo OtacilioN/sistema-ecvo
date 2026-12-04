@@ -41,12 +41,17 @@ import {
 import { mensagemErroAsaasSegura } from "@/lib/asaas/seguranca"
 import { db } from "@/lib/db"
 import { resumoAdimplencia } from "@/lib/financeiro/adimplencia"
+import {
+  MOTIVO_ANTECIPACAO_PIX_AUTOMATICO,
+  STATUS_PIX_AUTOMATICO_EM_ANDAMENTO,
+} from "@/lib/financeiro/antecipacao"
 import { calcularTaxaAsaas } from "@/lib/financeiro/taxa-asaas"
 import { registrarLog } from "@/lib/services/auditoria.service"
 import { aplicarPagamentoCobrancaReativacao } from "@/lib/services/cobranca-reativacao.service"
 import { aplicarStatusContaAsaasDoWebhook } from "@/lib/services/conta-asaas-professor.service"
 import {
   gerarMensalidade,
+  prepararMensalidadeAntecipada,
   sincronizarStatusFinanceiroAluno,
   sincronizarValorMensalidadeAdimplencia,
   statusMensalidadeEfetivo,
@@ -316,6 +321,7 @@ type DadosIntencaoCobranca = {
   externalReference: string
   vencimentoAsaas: Date
   permitirNovaTentativaTerminal?: boolean
+  antecipacao?: boolean
   agora?: Date
 }
 
@@ -329,6 +335,19 @@ async function reservarIntencaoCobranca(dados: DadosIntencaoCobranca) {
     )
     if (!mensalidade || !STATUS_MENSALIDADE_COBRAVEL.includes(mensalidade.status as never)) {
       return { ok: false as const, motivo: "Esta mensalidade não aceita uma nova cobrança." }
+    }
+    // O Pix Automático também reserva seus ciclos sob o lock da mensalidade.
+    if (
+      dados.antecipacao &&
+      (await tx.contratoPixAutomatico.findFirst({
+        where: {
+          alunoId: mensalidade.alunoId,
+          status: { in: [...STATUS_PIX_AUTOMATICO_EM_ANDAMENTO] },
+        },
+        select: { id: true },
+      }))
+    ) {
+      return { ok: false as const, motivo: MOTIVO_ANTECIPACAO_PIX_AUTOMATICO }
     }
     if (await isencaoPendenteParaCobranca(tx, mensalidade.alunoId)) {
       return {
@@ -872,10 +891,25 @@ export async function sincronizarCobrancasDescontoAdimplencia(agora = new Date()
   return { ok: falhas.length === 0, analisadas: cobrancas.length, canceladas, falhas }
 }
 
+export async function gerarPixMensalidadeAntecipada(params: {
+  alunoId: string
+  competencia: string
+  autorId: string
+}) {
+  const resultado = await prepararMensalidadeAntecipada(params)
+  if (!resultado.ok) return resultado
+  return gerarCobrancaPixMensal({
+    ...params,
+    mensalidadeId: resultado.mensalidade.id,
+    antecipacao: true,
+  })
+}
+
 export async function gerarCobrancaPixMensal(params: {
   alunoId: string
   mensalidadeId: string
   autorId: string | null
+  antecipacao?: boolean
 }) {
   const consulta = {
     where: {
@@ -902,6 +936,16 @@ export async function gerarCobrancaPixMensal(params: {
       ok: false as const,
       motivo: "Mensalidade fora do prazo contratado para o Pix Automático.",
     }
+  }
+  if (
+    params.antecipacao &&
+    (mensalidade.aluno.tipoCobrancaPix !== "MENSAL" ||
+      (mensalidade.contratoPixAutomatico &&
+        STATUS_PIX_AUTOMATICO_EM_ANDAMENTO.some(
+          (status) => status === mensalidade?.contratoPixAutomatico?.status,
+        )))
+  ) {
+    return { ok: false as const, motivo: MOTIVO_ANTECIPACAO_PIX_AUTOMATICO }
   }
   let cobrancaAtual = mensalidade.cobrancasAsaas[0] ?? null
   if (cobrancaAtual && cobrancaAtual.tipo !== "PIX_AUTOMATICO_INICIAL") {
@@ -981,6 +1025,7 @@ export async function gerarCobrancaPixMensal(params: {
           externalReference,
           vencimentoAsaas,
           permitirNovaTentativaTerminal: true,
+          antecipacao: params.antecipacao,
         })
   if (!reserva.ok) return reserva
   const intencao = reserva.intencao

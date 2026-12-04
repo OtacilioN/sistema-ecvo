@@ -1,9 +1,11 @@
 "use client"
 
-import { Check, Copy, QrCode, Repeat2, XCircle } from "lucide-react"
+import { Check, Copy, QrCode, RefreshCw, Repeat2, XCircle } from "lucide-react"
 import Image from "next/image"
-import { useActionState, useId, useState } from "react"
+import { useRouter } from "next/navigation"
+import { useActionState, useId, useState, useTransition } from "react"
 import {
+  acaoAdiantarMensalidadeAluno,
   acaoAtivarPixAutomaticoAluno,
   acaoCancelarPixAutomaticoAluno,
   acaoGerarCobrancaPixAluno,
@@ -78,19 +80,21 @@ export function ProgramarPixRecorrente({
 
 export function PagamentoPix({
   mensalidadeId,
+  competenciaAntecipada,
   pixCopiaECola,
   qrCodeDataUrl,
   permitirPixRecorrente = false,
   rotuloAcao = "Gerar QR Code PIX",
 }: {
   mensalidadeId?: string
+  competenciaAntecipada?: string
   pixCopiaECola?: string | null
   qrCodeDataUrl?: string | null
   permitirPixRecorrente?: boolean
   rotuloAcao?: string
 }) {
   const [estadoMensal, acaoMensal, mensalPendente] = useActionState<EstadoFinanceiro, FormData>(
-    acaoGerarCobrancaPixAluno,
+    competenciaAntecipada ? acaoAdiantarMensalidadeAluno : acaoGerarCobrancaPixAluno,
     undefined,
   )
   const [estadoRecorrente, acaoRecorrente, recorrentePendente] = useActionState<
@@ -107,16 +111,22 @@ export function PagamentoPix({
   }
 
   if (!pixCopiaECola || !qrCodeDataUrl) {
-    if (!mensalidadeId && !permitirPixRecorrente) return null
+    if (!mensalidadeId && !competenciaAntecipada && !permitirPixRecorrente) return null
     return (
       <div className="space-y-3">
         {(estadoMensal?.erro || estadoRecorrente?.erro) && (
-          <p className="text-sm text-destructive">{estadoMensal?.erro ?? estadoRecorrente?.erro}</p>
+          <p className="text-sm text-destructive" role="alert">
+            {estadoMensal?.erro ?? estadoRecorrente?.erro}
+          </p>
         )}
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-          {mensalidadeId && (
+          {(mensalidadeId || competenciaAntecipada) && (
             <form action={acaoMensal}>
-              <input type="hidden" name="mensalidadeId" value={mensalidadeId} />
+              {competenciaAntecipada ? (
+                <input type="hidden" name="competencia" value={competenciaAntecipada} />
+              ) : (
+                <input type="hidden" name="mensalidadeId" value={mensalidadeId} />
+              )}
               <BotaoEnviar className="w-full sm:w-auto" disabled={recorrentePendente}>
                 <QrCode className="size-4" /> {rotuloAcao}
               </BotaoEnviar>
@@ -151,12 +161,30 @@ export function PagamentoPix({
             {pixCopiaECola}
           </p>
         </div>
-        <Button type="button" variant="outline" onClick={copiar}>
-          {copiado ? <Check className="size-4" /> : <Copy className="size-4" />}
-          {copiado ? "Copiado" : "Copiar código PIX"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={copiar}>
+            {copiado ? <Check className="size-4" /> : <Copy className="size-4" />}
+            {copiado ? "Copiado" : "Copiar código PIX"}
+          </Button>
+          {competenciaAntecipada && <AtualizarStatusAdiantamento />}
+        </div>
       </div>
     </div>
+  )
+}
+
+function AtualizarStatusAdiantamento() {
+  const router = useRouter()
+  const [atualizando, iniciarAtualizacao] = useTransition()
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={atualizando}
+      onClick={() => iniciarAtualizacao(() => router.refresh())}
+    >
+      <RefreshCw className="size-4" /> {atualizando ? "Atualizando…" : "Atualizar status"}
+    </Button>
   )
 }
 

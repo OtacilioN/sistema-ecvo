@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
     notificacao: { create: vi.fn(), createMany: vi.fn() },
     usuario: { findMany: vi.fn() },
     contratoPixAutomatico: {
+      findFirst: vi.fn(),
       findUnique: vi.fn(),
       findUniqueOrThrow: vi.fn(),
       create: vi.fn(),
@@ -2820,6 +2821,39 @@ describe("processarCobrancasPixAutomaticoPendentes", () => {
 })
 
 describe("gerarCobrancaPixMensal", () => {
+  it("bloqueia o adiantamento quando um ciclo automático é reservado entre a preparação e a emissão", async () => {
+    vi.clearAllMocks()
+    const mensalidade = {
+      id: "mensalidade-antecipada",
+      alunoId: "aluno-1",
+      status: "EM_ABERTO",
+      valor: 100,
+      vencimento,
+      aluno: { tipoCobrancaPix: "MENSAL" },
+      cobrancasAsaas: [],
+    }
+    mocks.db.mensalidade.findFirst.mockResolvedValue(mensalidade)
+    mocks.tx.mensalidade.findUnique.mockResolvedValue(mensalidade)
+    mocks.db.aluno.findUnique.mockResolvedValue({
+      id: "aluno-1",
+      cpf: "39053344705",
+      usuario: { nome: "Aluno", email: "aluno@example.com" },
+      clienteAsaas: { asaasCustomerId: "cus_1" },
+    })
+    mocks.tx.contratoPixAutomatico.findFirst.mockResolvedValue({ id: "contrato-reservado" })
+
+    expect(
+      await gerarCobrancaPixMensal({
+        alunoId: "aluno-1",
+        mensalidadeId: mensalidade.id,
+        autorId: "usuario-1",
+        antecipacao: true,
+      }),
+    ).toMatchObject({ ok: false, motivo: expect.stringContaining("Pix Automático") })
+    expect(mocks.tx.cobrancaAsaas.create).not.toHaveBeenCalled()
+    expect(mocks.criarCobrancaAsaas).not.toHaveBeenCalled()
+  })
+
   it.each([
     false,
     true,

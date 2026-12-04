@@ -41,6 +41,7 @@ Fora do MVP: integrações automáticas via API de Wellhub/TotalPass/Gympass, co
 automática dessas plataformas, reconhecimento facial, app mobile nativo, papéis separados
 (coordenador/financeiro/contador), aluno experimental. A integração financeira com Asaas descrita em
 RF-053.3 a RF-053.5 é uma extensão posterior incorporada ao produto.
+  * RF-053.3a Em **Aluno → Financeiro → Adiantar mensalidades**, o mensalista de plano individual ativo pode gerar um Pix separado para o mês atual e até os dois seguintes, sem alterar o botão principal. A competência, vencimento, valor e desconto aparecem antes do Pix. A cobrança reutiliza a mensalidade canônica; pagas, isentas e canceladas não podem ser cobradas novamente. O fluxo não emite Pix avulso com Pix Automático em andamento e não aplica a planos família. A baixa segue a confirmação normal do Asaas.
 
 ## 5. Permissões por papel (resumo)
 

@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => {
   const tx = {
     $queryRaw: vi.fn(),
     aluno: { findUnique: vi.fn() },
+    contratoPixAutomatico: { findFirst: vi.fn() },
     mensalidade: { findUnique: vi.fn(), create: vi.fn() },
   }
   return {
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => {
       $transaction: vi.fn(async (executar: (cliente: typeof tx) => unknown) => executar(tx)),
     },
     criarNotificacao: vi.fn(),
+    registrarLog: vi.fn(),
   }
 })
 vi.mock("@/lib/db", () => ({ db: mocks.db }))
@@ -20,7 +22,9 @@ vi.mock("@/lib/services/notificacao.service", () => ({
   criarNotificacao: mocks.criarNotificacao,
 }))
 
-import { gerarMensalidadesParaLembrete } from "./financeiro.service"
+vi.mock("@/lib/services/auditoria.service", () => ({ registrarLog: mocks.registrarLog }))
+
+import { gerarMensalidadesParaLembrete, prepararMensalidadeAntecipada } from "./financeiro.service"
 
 function aluno(
   params: { dia?: number; seguinte?: boolean; familia?: boolean; externa?: boolean } = {},
@@ -29,9 +33,17 @@ function aluno(
     id: "aluno-1",
     usuarioId: "usuario-1",
     status: "ATIVO",
+    tipoCobrancaPix: "MENSAL",
     diaVencimento: params.dia ?? 1,
     vencimentoMesSeguinte: params.seguinte ?? false,
-    plano: { id: "plano-1", valor: 100, valorBase: 120, familia: params.familia ?? false },
+    plano: {
+      id: "plano-1",
+      ativo: true,
+      periodicidade: "MENSAL",
+      valor: 100,
+      valorBase: 120,
+      familia: params.familia ?? false,
+    },
     modalidadesPlano: [
       {
         plataformaExterna: params.externa ? "TOTALPASS" : null,
@@ -51,6 +63,7 @@ beforeEach(() => {
   mocks.db.aluno.findMany.mockResolvedValue([aluno()])
   mocks.tx.$queryRaw.mockResolvedValue([])
   mocks.tx.aluno.findUnique.mockResolvedValue(aluno())
+  mocks.tx.contratoPixAutomatico.findFirst.mockResolvedValue(null)
   mocks.tx.mensalidade.findUnique.mockResolvedValue(null)
   mocks.tx.mensalidade.create.mockImplementation(({ data }) => ({ id: "mensalidade-1", ...data }))
   mocks.criarNotificacao.mockResolvedValue({ id: "notificacao-1" })
@@ -160,6 +173,98 @@ describe("antecipação de mensalidade para o aviso de cinco dias", () => {
     })
     expect(resultado.criadas).toBe(0)
     expect(resultado.puladas).toEqual([expect.objectContaining({ alunoId: "aluno-1" })])
+    expect(mocks.tx.mensalidade.create).not.toHaveBeenCalled()
+  })
+})
+
+describe("adiantamento pelo aluno", () => {
+  const params = {
+    alunoId: "aluno-1",
+    autorId: "usuario-1",
+    agora: new Date("2026-12-04T11:00:00Z"),
+  }
+
+  it.each([
+    "2026-12",
+    "2027-01",
+    "2027-02",
+  ])("prepara %s com valor e vencimento da competência", async (competencia) => {
+    const resultado = await prepararMensalidadeAntecipada({ ...params, competencia })
+    expect(resultado).toMatchObject({ ok: true, criada: true })
+    expect(mocks.tx.mensalidade.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        alunoId: params.alunoId,
+        competencia,
+        vencimento: new Date(`${competencia}-01T12:00:00Z`),
+        valorBase: 120,
+        valorComDesconto: 100,
+      }),
+    })
+    expect(mocks.registrarLog).toHaveBeenCalledWith(
+      expect.objectContaining({ autorId: params.autorId, entidade: "Mensalidade" }),
+      mocks.tx,
+    )
+    expect(mocks.criarNotificacao).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    "2026-11",
+    "2027-03",
+    "2027-1",
+    "",
+  ])("rejeita %s antes de acessar o banco", async (competencia) => {
+    expect(await prepararMensalidadeAntecipada({ ...params, competencia })).toMatchObject({
+      ok: false,
+    })
+    expect(mocks.db.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("respeita a competência local na virada do ano", async () => {
+    expect(
+      await prepararMensalidadeAntecipada({
+        ...params,
+        agora: new Date("2027-01-01T02:59:59Z"),
+        competencia: "2027-03",
+      }),
+    ).toMatchObject({ ok: false })
+  })
+
+  it("reutiliza a mensalidade canônica e seu valor registrado", async () => {
+    const existente = { id: "mensalidade-existente", valor: 95, status: "EM_ABERTO" }
+    mocks.tx.mensalidade.findUnique.mockResolvedValue(existente)
+    expect(
+      await prepararMensalidadeAntecipada({ ...params, competencia: "2027-01" }),
+    ).toMatchObject({
+      ok: true,
+      criada: false,
+      mensalidade: existente,
+    })
+    expect(mocks.tx.mensalidade.create).not.toHaveBeenCalled()
+  })
+
+  it("bloqueia Pix Automático mesmo se a preferência ainda disser mensal", async () => {
+    mocks.tx.contratoPixAutomatico.findFirst.mockResolvedValue({ id: "contrato" })
+    expect(
+      await prepararMensalidadeAntecipada({ ...params, competencia: "2027-01" }),
+    ).toMatchObject({
+      ok: false,
+      motivo: expect.stringContaining("Pix Automático"),
+    })
+    expect(mocks.tx.contratoPixAutomatico.findFirst).toHaveBeenCalledWith({
+      where: {
+        alunoId: params.alunoId,
+        status: { in: ["CRIANDO", "PENDENTE_AUTORIZACAO", "ATIVO", "CANCELANDO"] },
+      },
+      select: { id: true },
+    })
+    expect(mocks.tx.mensalidade.create).not.toHaveBeenCalled()
+  })
+
+  it("não interfere na cobrança familiar", async () => {
+    mocks.tx.aluno.findUnique.mockResolvedValue(aluno({ familia: true }))
+    expect(
+      await prepararMensalidadeAntecipada({ ...params, competencia: "2027-01" }),
+    ).toMatchObject({ ok: false })
     expect(mocks.tx.mensalidade.create).not.toHaveBeenCalled()
   })
 })

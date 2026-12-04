@@ -7,6 +7,7 @@ import {
   cancelarPixAutomatico,
   configurarTipoCobrancaPix,
   gerarCobrancaPixMensal,
+  gerarPixMensalidadeAntecipada,
 } from "@/lib/services/asaas.service"
 import {
   baixarMensalidadeManual,
@@ -280,6 +281,25 @@ export async function acaoGerarCobrancaPixAluno(
   const resultado = await gerarCobrancaPixMensal({
     alunoId,
     mensalidadeId: parsed.data.mensalidadeId,
+    autorId: usuario.id,
+  })
+  revalidatePath("/aluno/financeiro")
+  revalidatePath("/gestao/financeiro")
+  if (!resultado.ok) return { erro: resultado.motivo }
+  return { ok: true }
+}
+
+export async function acaoAdiantarMensalidadeAluno(
+  _: EstadoFinanceiro,
+  formData: FormData,
+): Promise<EstadoFinanceiro> {
+  const { alunoId, usuario } = await exigirAluno()
+  const competencia = formData.get("competencia")
+  if (typeof competencia !== "string") return { erro: "Selecione uma mensalidade." }
+
+  const resultado = await gerarPixMensalidadeAntecipada({
+    alunoId,
+    competencia,
     autorId: usuario.id,
   })
   revalidatePath("/aluno/financeiro")
