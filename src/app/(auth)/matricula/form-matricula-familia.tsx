@@ -11,6 +11,7 @@ import { Select } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { rotuloDiaSemana } from "@/lib/utils/datas"
 import { formatarBRL } from "@/lib/utils/formato"
+import { AvisoErroMatricula } from "./aviso-erro-matricula"
 
 type Modalidades = Awaited<
   ReturnType<typeof import("@/lib/services/matricula.service").listarOpcoesPublicasMatricula>
@@ -95,14 +96,7 @@ export function FormMatriculaFamilia({
           </span>
         </label>
 
-        {estado?.erro && (
-          <p
-            className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
-            role="alert"
-          >
-            {estado.erro}
-          </p>
-        )}
+        {estado?.erro && <AvisoErroMatricula erro={estado.erro} retomar={estado.retomar} />}
 
         <BotaoEnviar
           size="lg"

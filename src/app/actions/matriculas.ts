@@ -29,7 +29,7 @@ import {
   solicitacaoMatriculaSchema,
 } from "@/lib/validations/matricula"
 
-export type EstadoMatricula = { erro?: string; ok?: boolean } | undefined
+export type EstadoMatricula = { erro?: string; ok?: boolean; retomar?: boolean } | undefined
 
 function primeiroErro(issues: { message: string }[]) {
   return issues[0]?.message ?? "Revise os dados informados."
@@ -68,7 +68,9 @@ export async function acaoSolicitarMatriculaFamilia(
   } catch {
     return { erro: "Não foi possível enviar a matrícula família. Tente novamente em instantes." }
   }
-  if (!resultado.ok) return { erro: resultado.motivo }
+  if (!resultado.ok) {
+    return { erro: resultado.motivo, retomar: "retomar" in resultado && resultado.retomar === true }
+  }
   const token = resultado.matriculaFamilia.tokenAcompanhamento
   await gerarPagamentoMatriculaFamilia(token)
   redirect(`/matricula/familia/pagamento/${token}`)
@@ -155,7 +157,7 @@ export async function acaoSolicitarMatricula(
 
   if (!resultado.ok) {
     await excluirComprovanteMatriculaSeExistir(comprovanteUrl)
-    return { erro: resultado.motivo }
+    return { erro: resultado.motivo, retomar: "retomar" in resultado && resultado.retomar === true }
   }
 
   if (parsed.data.tipoPagamento === "MENSALISTA" || parsed.data.tipoPagamento === "AULA_AVULSA") {
