@@ -3,11 +3,13 @@
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { exigirPapel } from "@/lib/auth/dal"
+import { credenciaisDeMatriculaAguardandoProfessor } from "@/lib/auth/matricula-pendente"
 import { liberarRetomadaAposConflito } from "@/lib/auth/retomada-matricula"
 import {
   assinaturaArquivoComprovanteValida,
   validarComprovanteMatricula,
 } from "@/lib/comprovantes-matricula"
+import { MENSAGEM_MATRICULA_AGUARDANDO_PROFESSOR } from "@/lib/matricula-mensagens"
 import {
   aprovarMatricula,
   rejeitarMatricula,
@@ -161,8 +163,13 @@ export async function acaoSolicitarMatricula(
   if (!resultado.ok) {
     await excluirComprovanteMatriculaSeExistir(comprovanteUrl)
     const retomar = "retomar" in resultado && resultado.retomar === true
-    if (retomar) await liberarRetomadaAposConflito()
-    return { erro: resultado.motivo, retomar }
+    if (!retomar) return { erro: resultado.motivo }
+    await liberarRetomadaAposConflito()
+    const aguardaProfessor = await credenciaisDeMatriculaAguardandoProfessor(parsed.data)
+    return {
+      erro: aguardaProfessor ? MENSAGEM_MATRICULA_AGUARDANDO_PROFESSOR : resultado.motivo,
+      retomar: true,
+    }
   }
 
   if (parsed.data.tipoPagamento === "MENSALISTA" || parsed.data.tipoPagamento === "AULA_AVULSA") {

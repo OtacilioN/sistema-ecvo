@@ -4,6 +4,7 @@ import { redirect } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { retomadaLiberadaAposConflito } from "@/lib/auth/retomada-matricula"
+import { MENSAGEM_MATRICULA_AGUARDANDO_PROFESSOR } from "@/lib/matricula-mensagens"
 import { consultarRetomadaMatricula } from "@/lib/services/retomada-matricula.service"
 import { FormRetomada } from "./form-retomada"
 
@@ -66,7 +67,7 @@ export default async function RetomarMatriculaPage({
                 ? "A aula escolhida já passou ou foi cancelada. Não pague o PIX antigo."
                 : pedido.status === "REJEITADA"
                   ? "Sua solicitação não foi aprovada."
-                  : "Seu pedido está aguardando análise da equipe. Não é necessário fazer outro cadastro."}
+                  : MENSAGEM_MATRICULA_AGUARDANDO_PROFESSOR}
             </p>
           )}
           <p className="text-sm text-muted-foreground">

@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   usuario: vi.fn(),
   aluno: vi.fn(),
+  pedido: vi.fn(),
   senha: vi.fn(),
   criarSessao: vi.fn(),
   trancar: vi.fn(),
   trancarInadimplentes: vi.fn(),
 }))
+vi.mock("server-only", () => ({}))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
@@ -34,9 +36,14 @@ vi.mock("@/lib/services/trancamento-inadimplencia.service", () => ({
   trancarAlunosInadimplentes: mocks.trancarInadimplentes,
 }))
 vi.mock("@/lib/db", () => ({
-  db: { usuario: { findUnique: mocks.usuario }, aluno: { findUnique: mocks.aluno } },
+  db: {
+    usuario: { findUnique: mocks.usuario },
+    aluno: { findUnique: mocks.aluno },
+    solicitacaoMatricula: { findFirst: mocks.pedido },
+  },
 }))
 
+import { credenciaisDeMatriculaAguardandoProfessor } from "@/lib/auth/matricula-pendente"
 import { entrar } from "./auth"
 
 const usuario = {
@@ -57,6 +64,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.usuario.mockImplementation(async () => ({ ...usuario, aluno: { ...usuario.aluno } }))
   mocks.aluno.mockResolvedValue({ status: "TRANCADO" })
+  mocks.pedido.mockResolvedValue(null)
   mocks.senha.mockResolvedValue(true)
   mocks.trancar.mockResolvedValue({ trancados: 1 })
   mocks.trancarInadimplentes.mockResolvedValue({ trancados: 0 })
@@ -112,4 +120,64 @@ describe("login de aluno avulso vencido", () => {
     expect(mocks.criarSessao).not.toHaveBeenCalled()
     expect(mocks.trancarInadimplentes).not.toHaveBeenCalled()
   })
+})
+
+describe("login de matrícula Wellhub ou TotalPass pendente", () => {
+  beforeEach(() => {
+    mocks.usuario.mockResolvedValue(null)
+  })
+
+  it("informa aprovação pendente com a senha do cadastro, sem criar sessão", async () => {
+    mocks.pedido.mockResolvedValue({ senhaHash: "hash-do-pedido" })
+    expect(await entrar(undefined, dados())).toEqual({
+      aviso: "Sua conta já foi criada e está aguardando a aprovação do professor.",
+    })
+    expect(mocks.pedido).toHaveBeenCalledWith({
+      where: {
+        email: "aluno@example.com",
+        status: "PENDENTE",
+        tipoPagamento: { in: ["WELLHUB", "TOTALPASS"] },
+        alunoId: null,
+      },
+      select: { senhaHash: true },
+    })
+    expect(mocks.senha).toHaveBeenCalledWith("senha-teste", "hash-do-pedido")
+    expect(mocks.criarSessao).not.toHaveBeenCalled()
+  })
+
+  it("não revela pendência se a senha estiver errada", async () => {
+    mocks.pedido.mockResolvedValue({ senhaHash: "hash-do-pedido" })
+    mocks.senha.mockResolvedValue(false)
+    expect(await entrar(undefined, dados())).toEqual({ erro: "E-mail ou senha incorretos." })
+    expect(mocks.criarSessao).not.toHaveBeenCalled()
+  })
+
+  it("mantém a mensagem genérica quando não há um pedido elegível", async () => {
+    expect(await entrar(undefined, dados())).toEqual({ erro: "E-mail ou senha incorretos." })
+    expect(mocks.senha).toHaveBeenCalledOnce()
+    expect(mocks.criarSessao).not.toHaveBeenCalled()
+  })
+
+  it("não substitui o comportamento de uma conta já criada e inativa", async () => {
+    mocks.usuario.mockResolvedValue({ ...usuario, ativo: false })
+    expect(await entrar(undefined, dados())).toEqual({ erro: "E-mail ou senha incorretos." })
+    expect(mocks.pedido).not.toHaveBeenCalled()
+    expect(mocks.criarSessao).not.toHaveBeenCalled()
+  })
+})
+
+it("na nova tentativa de cadastro, não revela pendência se CPF e e-mail não correspondem", async () => {
+  mocks.pedido.mockResolvedValue(null)
+  expect(
+    await credenciaisDeMatriculaAguardandoProfessor({
+      email: "aluno@example.com",
+      cpf: "52998224725",
+      senha: "senha-teste",
+    }),
+  ).toBe(false)
+  expect(mocks.pedido).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: expect.objectContaining({ email: "aluno@example.com", cpf: "52998224725" }),
+    }),
+  )
 })
