@@ -6,6 +6,14 @@ import { ordemCobrancaPixMatricula, selecaoStatusCobrancaPix } from "@/lib/finan
 import { registrarLog } from "@/lib/services/auditoria.service"
 import { solicitacaoMatriculaFamiliaSchema } from "@/lib/validations/matricula-familia"
 
+function conflitoCadastroFamilia() {
+  return {
+    ok: false as const,
+    retomar: true as const,
+    motivo: "Já existe um pedido ou uma conta com um dos e-mails ou CPFs informados.",
+  }
+}
+
 class ErroMatriculaFamilia extends Error {}
 
 export function obterPlanoFamilia(cliente: Prisma.TransactionClient = db) {
@@ -50,9 +58,7 @@ export async function solicitarMatriculaFamilia(entrada: unknown) {
         obterPlanoFamilia(tx),
       ])
       if (usuario || aluno || solicitacaoExistente) {
-        throw new ErroMatriculaFamilia(
-          "Já existe uma matrícula ou cadastro com um dos e-mails ou CPFs informados.",
-        )
+        return conflitoCadastroFamilia()
       }
       if (!plano || Number(plano.valor) <= 0) {
         throw new ErroMatriculaFamilia("O plano família não está configurado ou disponível.")
@@ -140,10 +146,7 @@ export async function solicitarMatriculaFamilia(entrada: unknown) {
   } catch (erro) {
     if (erro instanceof ErroMatriculaFamilia) return { ok: false as const, motivo: erro.message }
     if (erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === "P2002") {
-      return {
-        ok: false as const,
-        motivo: "Já existe uma matrícula ou cadastro com um dos e-mails ou CPFs informados.",
-      }
+      return conflitoCadastroFamilia()
     }
     throw erro
   }

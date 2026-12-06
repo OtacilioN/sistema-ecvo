@@ -3,10 +3,13 @@
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { exigirPapel } from "@/lib/auth/dal"
+import { credenciaisDeMatriculaAguardandoProfessor } from "@/lib/auth/matricula-pendente"
+import { liberarRetomadaAposConflito } from "@/lib/auth/retomada-matricula"
 import {
   assinaturaArquivoComprovanteValida,
   validarComprovanteMatricula,
 } from "@/lib/comprovantes-matricula"
+import { MENSAGEM_MATRICULA_AGUARDANDO_PROFESSOR } from "@/lib/matricula-mensagens"
 import {
   aprovarMatricula,
   rejeitarMatricula,
@@ -29,7 +32,7 @@ import {
   solicitacaoMatriculaSchema,
 } from "@/lib/validations/matricula"
 
-export type EstadoMatricula = { erro?: string; ok?: boolean } | undefined
+export type EstadoMatricula = { erro?: string; ok?: boolean; retomar?: boolean } | undefined
 
 function primeiroErro(issues: { message: string }[]) {
   return issues[0]?.message ?? "Revise os dados informados."
@@ -68,7 +71,11 @@ export async function acaoSolicitarMatriculaFamilia(
   } catch {
     return { erro: "Não foi possível enviar a matrícula família. Tente novamente em instantes." }
   }
-  if (!resultado.ok) return { erro: resultado.motivo }
+  if (!resultado.ok) {
+    const retomar = "retomar" in resultado && resultado.retomar === true
+    if (retomar) await liberarRetomadaAposConflito()
+    return { erro: resultado.motivo, retomar }
+  }
   const token = resultado.matriculaFamilia.tokenAcompanhamento
   await gerarPagamentoMatriculaFamilia(token)
   redirect(`/matricula/familia/pagamento/${token}`)
@@ -155,7 +162,14 @@ export async function acaoSolicitarMatricula(
 
   if (!resultado.ok) {
     await excluirComprovanteMatriculaSeExistir(comprovanteUrl)
-    return { erro: resultado.motivo }
+    const retomar = "retomar" in resultado && resultado.retomar === true
+    if (!retomar) return { erro: resultado.motivo }
+    await liberarRetomadaAposConflito()
+    const aguardaProfessor = await credenciaisDeMatriculaAguardandoProfessor(parsed.data)
+    return {
+      erro: aguardaProfessor ? MENSAGEM_MATRICULA_AGUARDANDO_PROFESSOR : resultado.motivo,
+      retomar: true,
+    }
   }
 
   if (parsed.data.tipoPagamento === "MENSALISTA" || parsed.data.tipoPagamento === "AULA_AVULSA") {

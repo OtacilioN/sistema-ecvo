@@ -25,7 +25,8 @@ const mocks = vi.hoisted(() => {
   }
   const db = {
     usuario: { findUnique: vi.fn() },
-    solicitacaoMatricula: { findMany: vi.fn() },
+    aluno: { findUnique: vi.fn() },
+    solicitacaoMatricula: { findMany: vi.fn(), findFirst: vi.fn() },
     $transaction: vi.fn(async (callback: (cliente: typeof tx) => unknown) => callback(tx)),
   }
   return {
@@ -76,6 +77,8 @@ const dadosBase = {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.db.usuario.findUnique.mockResolvedValue(null)
+  mocks.db.aluno.findUnique.mockResolvedValue(null)
+  mocks.db.solicitacaoMatricula.findFirst.mockResolvedValue(null)
   mocks.gerarHashSenha.mockResolvedValue("senha-hash")
   mocks.tx.modalidade.findMany.mockResolvedValue([{ id: "modalidade-1", nome: "Jiu-Jitsu" }])
   mocks.tx.solicitacaoMatricula.create.mockImplementation(({ data }) => ({
@@ -1091,4 +1094,26 @@ describe("aprovação do pagamento único família", () => {
     )
     expect(mocks.tx.usuario.create).not.toHaveBeenCalled()
   })
+})
+
+it.each([
+  "email",
+  "cpf de aluno",
+  "pedido",
+] as const)("oferece retomada para conflito de %s sem cadastrar outra pessoa", async (conflito) => {
+  if (conflito === "email") mocks.db.usuario.findUnique.mockResolvedValueOnce({ id: "conta" })
+  if (conflito === "cpf de aluno") mocks.db.aluno.findUnique.mockResolvedValueOnce({ id: "aluno" })
+  if (conflito === "pedido")
+    mocks.db.solicitacaoMatricula.findFirst.mockResolvedValueOnce({ id: "pedido" })
+  const resultado = await solicitarMatricula({
+    ...dadosBase,
+    tipoPagamento: "WELLHUB",
+    beneficioAtivoDeclarado: true,
+  })
+  expect(resultado).toMatchObject({ ok: false, retomar: true })
+  expect(mocks.db.solicitacaoMatricula.findFirst).toHaveBeenCalledWith({
+    where: { OR: [{ email: dadosBase.email }, { cpf: dadosBase.cpf }] },
+    select: { id: true },
+  })
+  expect(mocks.tx.solicitacaoMatricula.create).not.toHaveBeenCalled()
 })

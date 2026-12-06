@@ -19,6 +19,7 @@ import { Select } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { formatarDataExtenso, formatarHora, rotuloDiaSemana } from "@/lib/utils/datas"
 import { formatarBRL } from "@/lib/utils/formato"
+import { AvisoErroMatricula } from "./aviso-erro-matricula"
 import type { TipoPagamentoMatriculaPublica } from "./page"
 
 type Modalidade = Awaited<
@@ -282,14 +283,7 @@ export function FormMatricula({
           </span>
         </label>
 
-        {estado?.erro && (
-          <p
-            className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
-            role="alert"
-          >
-            {estado.erro}
-          </p>
-        )}
+        {estado?.erro && <AvisoErroMatricula erro={estado.erro} retomar={estado.retomar} />}
 
         <BotaoEnviar size="lg" className="w-full sm:w-auto">
           {matriculaExterna

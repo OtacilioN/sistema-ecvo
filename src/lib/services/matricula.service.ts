@@ -144,13 +144,15 @@ export async function solicitarMatricula(
       motivo: "Este tipo de matrícula não recebe comprovante de pagamento.",
     }
   }
-  const existente = await db.usuario.findUnique({
-    where: { email: params.email },
-    select: { id: true },
-  })
-  if (existente) {
-    return { ok: false as const, motivo: "Este e-mail já possui cadastro. Use a tela de acesso." }
-  }
+  const [conta, aluno, pedido] = await Promise.all([
+    db.usuario.findUnique({ where: { email: params.email }, select: { id: true } }),
+    db.aluno.findUnique({ where: { cpf: params.cpf }, select: { id: true } }),
+    db.solicitacaoMatricula.findFirst({
+      where: { OR: [{ email: params.email }, { cpf: params.cpf }] },
+      select: { id: true },
+    }),
+  ])
+  if (conta || aluno || pedido) return conflitoCadastroMatricula()
 
   const senhaHash = await gerarHashSenha(params.senha)
 
@@ -314,10 +316,7 @@ export async function solicitarMatricula(
   } catch (erro) {
     if (erro instanceof ErroMatricula) return { ok: false as const, motivo: erro.message }
     if (erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === "P2002") {
-      return {
-        ok: false as const,
-        motivo: "Já existe uma matrícula ou cadastro com este e-mail ou CPF.",
-      }
+      return conflitoCadastroMatricula()
     }
     throw erro
   }
@@ -975,6 +974,14 @@ export async function rejeitarMatricula(
 
     return { ok: true as const }
   })
+}
+
+function conflitoCadastroMatricula() {
+  return {
+    ok: false as const,
+    retomar: true as const,
+    motivo: "Já existe um pedido ou uma conta com os dados informados.",
+  }
 }
 
 class ErroMatricula extends Error {}

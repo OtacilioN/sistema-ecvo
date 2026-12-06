@@ -9,9 +9,11 @@ import {
   HOME_POR_PAPEL,
   ROTA_REATIVACAO_MATRICULA,
 } from "@/lib/auth/dal"
+import { credenciaisDeMatriculaAguardandoProfessor } from "@/lib/auth/matricula-pendente"
 import { verificarSenha } from "@/lib/auth/senha"
 import { criarSessao, destruirSessao } from "@/lib/auth/session"
 import { db } from "@/lib/db"
+import { MENSAGEM_MATRICULA_AGUARDANDO_PROFESSOR } from "@/lib/matricula-mensagens"
 import { trancarAvulsosExpirados } from "@/lib/services/matricula-trancada.service"
 import { trancarAlunosInadimplentes } from "@/lib/services/trancamento-inadimplencia.service"
 import {
@@ -27,7 +29,7 @@ import {
   redefinirSenhaUsuarioSchema,
 } from "@/lib/validations/auth"
 
-export type EstadoLogin = { erro?: string } | undefined
+export type EstadoLogin = { erro?: string; aviso?: string } | undefined
 export type EstadoSenha = { erro?: string; ok?: boolean } | undefined
 export type EstadoFoto = { erro?: string; ok?: boolean } | undefined
 
@@ -50,7 +52,12 @@ export async function entrar(_anterior: EstadoLogin, formData: FormData): Promis
 
   // Mensagem genérica para não revelar se o e-mail existe (segurança).
   const credenciaisInvalidas = { erro: "E-mail ou senha incorretos." }
-  if (!usuario?.ativo) return credenciaisInvalidas
+  if (!usuario) {
+    return (await credenciaisDeMatriculaAguardandoProfessor({ email, senha }))
+      ? { aviso: MENSAGEM_MATRICULA_AGUARDANDO_PROFESSOR }
+      : credenciaisInvalidas
+  }
+  if (!usuario.ativo) return credenciaisInvalidas
 
   const ok = await verificarSenha(senha, usuario.senhaHash)
   if (!ok) return credenciaisInvalidas

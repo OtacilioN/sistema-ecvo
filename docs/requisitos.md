@@ -435,3 +435,9 @@ Mensalista/Wellhub/TotalPass/Avulso seguem: cadastro → grade → agendamento �
 professor invalida nas exceções. Wellhub/TotalPass adicionam importação + conciliação. Graduação: professor
 avalia → registra → atualiza atual + histórico. Importação: selecionar plataforma → importar CSV/XLSX →
 identificar alunos → comparar com check-ins → classificar status → revisar/resolver → log.
+
+### Retomada de solicitação de matrícula
+
+Somente quando uma nova tentativa é bloqueada por CPF ou e-mail já cadastrado, o aviso oferece **Retomar matrícula** e **Entrar na minha conta**. O pedido de link por e-mail fica disponível temporariamente no navegador que recebeu o aviso, sem aparecer nas opções iniciais. O link recebido por e-mail pode ser aberto em outro navegador. O envio do link não informa se o endereço tem uma solicitação. O link leva ao pedido existente (para plano família, somente pelo e-mail do titular). A retomada não cria novo pedido nem gera cobrança ao abrir a página. O PIX existente pode ser verificado ou atualizado pelo fluxo normal de pagamento. Para Wellhub ou TotalPass aguardando aprovação, a confirmação, a retomada e o login com a senha correta mostram que o acesso aguarda aprovação. O login não cria sessão antes da aprovação e não revela a situação com senha incorreta. Em nova tentativa individual, o aviso específico exige e-mail, CPF e senha correspondentes ao pedido; do contrário, o aviso não revela o estado do pedido. Não oferecer pagamento via retomada se a aula avulsa já passou ou foi cancelada. Mudança de plano ou horário, e casos sem acesso ao e-mail cadastrado, continuam com a equipe, sem cancelar cobranças automaticamente.
+
+Usa a configuração existente de envio por Resend e a URL do sistema (ver `.env.example`). O link tem assinatura própria e expiração de cerca de uma hora; pedidos repetidos no mesmo intervalo de 15 minutos usam a mesma chave de idempotência.

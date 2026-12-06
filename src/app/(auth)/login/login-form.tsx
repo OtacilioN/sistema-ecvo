@@ -55,10 +55,16 @@ export function LoginForm({ mensagemInicial }: { mensagemInicial?: string }) {
         Esqueci minha senha
       </Link>
 
-      {(estado?.erro || mensagemInicial) && (
-        <p className="text-sm text-destructive" role="alert">
-          {estado?.erro ?? mensagemInicial}
+      {estado?.aviso ? (
+        <p className="rounded-md border border-border bg-muted/30 p-3 text-sm" role="status">
+          {estado.aviso}
         </p>
+      ) : (
+        (estado?.erro || mensagemInicial) && (
+          <p className="text-sm text-destructive" role="alert">
+            {estado?.erro ?? mensagemInicial}
+          </p>
+        )
       )}
 
       <Button type="submit" size="lg" disabled={pending} className="mt-2">
