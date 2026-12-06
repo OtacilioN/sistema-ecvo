@@ -1,7 +1,9 @@
 import type { Metadata } from "next"
 import Link from "next/link"
+import { redirect } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { retomadaLiberadaAposConflito } from "@/lib/auth/retomada-matricula"
 import { consultarRetomadaMatricula } from "@/lib/services/retomada-matricula.service"
 import { FormRetomada } from "./form-retomada"
 
@@ -19,6 +21,8 @@ export default async function RetomarMatriculaPage({
 }) {
   const { token } = await searchParams
   const pedido = typeof token === "string" ? await consultarRetomadaMatricula(token) : null
+  const liberada = !pedido && (await retomadaLiberadaAposConflito())
+  if (!token && !liberada) redirect("/matricula")
   return (
     <main className="w-full max-w-md py-4">
       <Card>
@@ -28,10 +32,12 @@ export default async function RetomarMatriculaPage({
             <>
               <p className="text-sm text-muted-foreground">
                 {token
-                  ? "Este link expirou ou não pode mais ser usado. Peça um novo abaixo."
+                  ? liberada
+                    ? "Este link expirou ou não pode mais ser usado. Peça um novo abaixo."
+                    : "Este link expirou ou não pode mais ser usado. Volte à matrícula e use a opção de retomada se aparecer o aviso de cadastro existente."
                   : "Já começou sua matrícula? Receba um link no e-mail usado no cadastro para continuar de onde parou."}
               </p>
-              <FormRetomada />
+              {liberada && <FormRetomada />}
             </>
           ) : pedido.status === "PIX" && "caminho" in pedido ? (
             <>

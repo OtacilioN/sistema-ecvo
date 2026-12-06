@@ -1,6 +1,7 @@
 "use server"
 
 import { z } from "zod"
+import { retomadaLiberadaAposConflito } from "@/lib/auth/retomada-matricula"
 import { solicitarRetomadaMatricula } from "@/lib/services/retomada-matricula.service"
 
 export type EstadoRetomada = { solicitado?: boolean; erro?: string } | undefined
@@ -9,6 +10,9 @@ export async function acaoSolicitarRetomada(
   _: EstadoRetomada,
   formData: FormData,
 ): Promise<EstadoRetomada> {
+  if (!(await retomadaLiberadaAposConflito())) {
+    return { erro: "Volte à matrícula e use a opção de retomada no aviso de cadastro existente." }
+  }
   const email = z
     .string()
     .trim()

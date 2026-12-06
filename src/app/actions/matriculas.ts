@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { exigirPapel } from "@/lib/auth/dal"
+import { liberarRetomadaAposConflito } from "@/lib/auth/retomada-matricula"
 import {
   assinaturaArquivoComprovanteValida,
   validarComprovanteMatricula,
@@ -69,7 +70,9 @@ export async function acaoSolicitarMatriculaFamilia(
     return { erro: "Não foi possível enviar a matrícula família. Tente novamente em instantes." }
   }
   if (!resultado.ok) {
-    return { erro: resultado.motivo, retomar: "retomar" in resultado && resultado.retomar === true }
+    const retomar = "retomar" in resultado && resultado.retomar === true
+    if (retomar) await liberarRetomadaAposConflito()
+    return { erro: resultado.motivo, retomar }
   }
   const token = resultado.matriculaFamilia.tokenAcompanhamento
   await gerarPagamentoMatriculaFamilia(token)
@@ -157,7 +160,9 @@ export async function acaoSolicitarMatricula(
 
   if (!resultado.ok) {
     await excluirComprovanteMatriculaSeExistir(comprovanteUrl)
-    return { erro: resultado.motivo, retomar: "retomar" in resultado && resultado.retomar === true }
+    const retomar = "retomar" in resultado && resultado.retomar === true
+    if (retomar) await liberarRetomadaAposConflito()
+    return { erro: resultado.motivo, retomar }
   }
 
   if (parsed.data.tipoPagamento === "MENSALISTA" || parsed.data.tipoPagamento === "AULA_AVULSA") {
