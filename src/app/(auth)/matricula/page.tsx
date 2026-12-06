@@ -154,6 +154,13 @@ export default async function MatriculaPage({
         </div>
       </div>
 
+      <div className="mb-4 rounded-lg border border-border bg-card px-4 py-3 text-sm">
+        Já começou um cadastro?{" "}
+        <Link href="/matricula/retomar" className="font-semibold underline underline-offset-2">
+          Retomar matrícula
+        </Link>
+      </div>
+
       <section className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
         <div className="relative overflow-hidden border-b border-border bg-foreground px-5 py-8 text-background sm:px-8 sm:py-10">
           <div className="absolute inset-y-0 left-0 w-1.5 bg-primary" />

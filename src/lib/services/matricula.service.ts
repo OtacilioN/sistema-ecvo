@@ -316,7 +316,8 @@ export async function solicitarMatricula(
     if (erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === "P2002") {
       return {
         ok: false as const,
-        motivo: "Já existe uma matrícula ou cadastro com este e-mail ou CPF.",
+        motivo:
+          "Não foi possível criar outro pedido com esses dados. Use Retomar matrícula ou, se já tem uma conta, entre pelo acesso.",
       }
     }
     throw erro
