@@ -1,6 +1,7 @@
 import { reconciliarPendenciasAsaas } from "@/lib/services/asaas.service"
 import { reconciliarCobrancasReativacao } from "@/lib/services/cobranca-reativacao.service"
 import { processarIsencoesTrancamento } from "@/lib/services/isencao-trancamento.service"
+import { reconciliarPagamentosAulasAvulsas } from "@/lib/services/pagamento-matricula.service"
 import { executarEtapasIndependentes } from "@/lib/services/rotinas-agendadas.service"
 import { responderTarefaAgendada } from "@/lib/tarefa-agendada-http"
 
@@ -16,6 +17,7 @@ export async function GET(request: Request) {
         return { ...resultado, ok: resultado.falhas === 0 }
       },
       reconciliacao: () => reconciliarPendenciasAsaas({ somenteRecuperacao: true }),
+      aulasAvulsas: () => reconciliarPagamentosAulasAvulsas(),
     }),
   )
 }

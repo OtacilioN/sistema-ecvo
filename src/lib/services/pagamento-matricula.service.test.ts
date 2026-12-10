@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => {
     matriculaFamilia: { findUnique: vi.fn() },
     solicitacaoMatricula: { findUnique: vi.fn() },
     acessoAulaAvulsa: { findFirst: vi.fn() },
-    cobrancaMatriculaAsaas: { updateMany: vi.fn(), findFirst: vi.fn() },
+    cobrancaMatriculaAsaas: { updateMany: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
     splitPagamentoAsaas: { findMany: vi.fn() },
     $transaction: vi.fn(async (callback: (cliente: typeof tx) => unknown) => callback(tx)),
   }
@@ -109,6 +109,7 @@ import {
   gerarPagamentoMatriculaFamilia,
   obterPagamentoMatriculaPublico,
   pixCobrancaMatriculaDisponivel,
+  reconciliarPagamentosAulasAvulsas,
   reemitirCobrancaMatriculaAsaas,
 } from "./pagamento-matricula.service"
 
@@ -2067,5 +2068,121 @@ describe("proteção de estorno família contra eventos atrasados", () => {
     expect(resultado.ok).toBe(true)
     expect(mocks.tx.cobrancaMatriculaAsaas.update).not.toHaveBeenCalled()
     expect(mocks.aprovarMatriculaFamilia).not.toHaveBeenCalled()
+  })
+})
+
+describe("reconciliação de Pix de aula avulsa", () => {
+  const avulsa = { ...cobrancaAntiga, finalidade: "AULA_AVULSA", valor: 20 }
+  const remotoRecebido = {
+    ...pagamentoRemoto("RECEIVED"),
+    value: 20,
+    paymentDate: "2026-08-31 23:04:00",
+  }
+
+  beforeEach(() => {
+    mocks.db.cobrancaMatriculaAsaas.findMany.mockResolvedValue([avulsa])
+    mocks.tx.cobrancaMatriculaAsaas.findUniqueOrThrow.mockResolvedValue(avulsa)
+    mocks.tx.solicitacaoMatricula.findUnique.mockResolvedValue({ status: "PENDENTE" })
+    mocks.tx.splitPagamentoAsaas.findMany.mockResolvedValue([])
+    mocks.tx.cobrancaMatriculaAsaas.update.mockResolvedValue({ ...avulsa, status: "RECEBIDA" })
+    mocks.aprovarMatricula.mockResolvedValue({
+      ok: true,
+      alunoId: "aluno-1",
+      notificacoes: [{ id: "notificacao-1" }],
+    })
+  })
+
+  it("consulta só Pix avulso pendente e confirma sem emitir outro Pix", async () => {
+    mocks.obterCobrancaAsaas.mockResolvedValue(remotoRecebido)
+    mocks.tx.cobrancaMatriculaAsaas.findUniqueOrThrow
+      .mockResolvedValueOnce(avulsa)
+      .mockResolvedValueOnce({ ...avulsa, status: "RECEBIDA" })
+
+    await expect(reconciliarPagamentosAulasAvulsas()).resolves.toEqual({
+      ok: true,
+      analisadas: 1,
+      recebidas: 1,
+      falhas: 0,
+    })
+    expect(mocks.db.cobrancaMatriculaAsaas.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          finalidade: "AULA_AVULSA",
+          status: "PENDENTE",
+          ativa: true,
+          asaasPaymentId: { not: null },
+          solicitacao: expect.objectContaining({
+            status: "PENDENTE",
+            tipoPagamento: "AULA_AVULSA",
+          }),
+        }),
+        take: 20,
+      }),
+    )
+    expect(mocks.obterCobrancaAsaas).toHaveBeenCalledWith("pay-1")
+    expect(mocks.aprovarMatricula).toHaveBeenCalledOnce()
+    expect(mocks.enviarPushParaNotificacoes).toHaveBeenCalledWith([{ id: "notificacao-1" }])
+    expect(mocks.criarClienteAsaas).not.toHaveBeenCalled()
+    expect(mocks.criarCobrancaAsaas).not.toHaveBeenCalled()
+    expect(mocks.obterQrCodePixAsaas).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    "PENDING",
+    "CONFIRMED",
+    "OVERDUE",
+    "REFUNDED",
+  ] as const)("não aprova nem altera o estado da cobrança quando Asaas retorna %s", async (status) => {
+    mocks.obterCobrancaAsaas.mockResolvedValue({ ...pagamentoRemoto(status), value: 20 })
+    await expect(reconciliarPagamentosAulasAvulsas()).resolves.toMatchObject({
+      ok: true,
+      recebidas: 0,
+    })
+    expect(mocks.tx.cobrancaMatriculaAsaas.update).not.toHaveBeenCalled()
+    expect(mocks.aprovarMatricula).not.toHaveBeenCalled()
+    expect(mocks.db.cobrancaMatriculaAsaas.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: avulsa.id,
+        status: "PENDENTE",
+        ativa: true,
+        asaasPaymentId: avulsa.asaasPaymentId,
+        atualizadoEm: avulsa.atualizadoEm,
+      },
+      data: { atualizadoEm: expect.any(Date) },
+    })
+  })
+
+  it("não duplica aprovação ou aviso se o webhook concluir a cobrança", async () => {
+    mocks.obterCobrancaAsaas.mockResolvedValue(remotoRecebido)
+    mocks.tx.cobrancaMatriculaAsaas.findUniqueOrThrow.mockResolvedValue({
+      ...avulsa,
+      status: "RECEBIDA",
+      ativa: false,
+      atualizadoEm: new Date(),
+    })
+    await reconciliarPagamentosAulasAvulsas()
+    expect(mocks.tx.cobrancaMatriculaAsaas.update).not.toHaveBeenCalled()
+    expect(mocks.aprovarMatricula).not.toHaveBeenCalled()
+    expect(mocks.enviarPushParaNotificacoes).not.toHaveBeenCalled()
+  })
+
+  it("ignora o recebimento divergente e continua para a próxima cobrança", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    mocks.db.cobrancaMatriculaAsaas.findMany.mockResolvedValue([
+      avulsa,
+      { ...avulsa, id: "outra", asaasPaymentId: "pay-2" },
+    ])
+    mocks.obterCobrancaAsaas
+      .mockResolvedValueOnce({ ...remotoRecebido, value: 19 })
+      .mockResolvedValueOnce({ ...pagamentoRemoto(), id: "pay-2", value: 20 })
+    await expect(reconciliarPagamentosAulasAvulsas()).resolves.toEqual({
+      ok: false,
+      analisadas: 2,
+      recebidas: 0,
+      falhas: 1,
+    })
+    expect(mocks.aprovarMatricula).not.toHaveBeenCalled()
+    expect(mocks.enviarPushParaNotificacoes).not.toHaveBeenCalled()
+    vi.mocked(console.error).mockRestore()
   })
 })

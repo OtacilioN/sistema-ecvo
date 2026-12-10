@@ -586,6 +586,7 @@ async function persistirCobranca(
   customerId: string,
   remota: CobrancaRemotaAsaas,
   qrCodeInformado?: QrCodePixAsaas | null,
+  revisaoAvulsa?: { atualizadoEm: Date },
 ) {
   const status = statusCobrancaMatriculaPorStatusAsaas(remota.status)
   const qrCode =
@@ -604,6 +605,17 @@ async function persistirCobranca(
   const persistencia = await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "CobrancaMatriculaAsaas" WHERE "id" = ${id} FOR UPDATE`
     const anterior = await tx.cobrancaMatriculaAsaas.findUniqueOrThrow({ where: { id } })
+    // Não reaplique uma leitura se um webhook, uma reemissão ou uma ação
+    // manual alterou a cobrança enquanto o Asaas respondia.
+    if (
+      revisaoAvulsa &&
+      (anterior.finalidade !== "AULA_AVULSA" ||
+        anterior.status !== "PENDENTE" ||
+        !anterior.ativa ||
+        anterior.atualizadoEm.getTime() !== revisaoAvulsa.atualizadoEm.getTime())
+    ) {
+      return { cobranca: anterior, erroSplit: null }
+    }
     if (
       anterior.finalidade === "COMPLEMENTO_MENSALIDADE" &&
       (anterior.mensalidadeId ||
@@ -790,6 +802,71 @@ async function persistirCobranca(
     await enviarPushParaNotificacoes(persistencia.notificacoes)
   if (persistencia.erroSplit) throw new Error(persistencia.erroSplit)
   return persistencia.cobranca
+}
+
+// Recupera somente a confirmação de Pix já emitido. Não cria cliente,
+// cobrança ou QR Code, nem altera o checkout quando o Asaas ainda não recebeu.
+export async function reconciliarPagamentosAulasAvulsas(agora = new Date()) {
+  const inicio = Date.now()
+  const cobrancas = await db.cobrancaMatriculaAsaas.findMany({
+    where: {
+      finalidade: "AULA_AVULSA",
+      status: "PENDENTE",
+      ativa: true,
+      asaasPaymentId: { not: null },
+      asaasCustomerId: { not: null },
+      atualizadoEm: { lte: new Date(agora.getTime() - 2 * 60_000) },
+      solicitacao: {
+        status: "PENDENTE",
+        tipoPagamento: "AULA_AVULSA",
+        aulaAvulsa: { fim: { gte: new Date(agora.getTime() - 24 * 60 * 60_000) } },
+      },
+    },
+    orderBy: [{ atualizadoEm: "asc" }, { id: "asc" }],
+    take: 20,
+    select: { id: true, asaasPaymentId: true, asaasCustomerId: true, atualizadoEm: true },
+  })
+  let analisadas = 0
+  let recebidas = 0
+  let falhas = 0
+  for (const cobranca of cobrancas) {
+    // Orçamento entre chamadas: a consulta em andamento usa o timeout do Asaas.
+    if (Date.now() - inicio >= 25_000) break
+    if (!cobranca.asaasPaymentId || !cobranca.asaasCustomerId) continue
+    analisadas++
+    try {
+      const remota = await obterCobrancaAsaas(cobranca.asaasPaymentId)
+      if (remota.status === "RECEIVED") {
+        const atualizada = await persistirCobranca(
+          cobranca.id,
+          cobranca.asaasCustomerId,
+          remota,
+          null,
+          { atualizadoEm: cobranca.atualizadoEm },
+        )
+        if (atualizada.status === "RECEBIDA") recebidas++
+      }
+    } catch (erro) {
+      falhas++
+      console.error("[pagamento-matricula] falha na conciliação de aula avulsa", {
+        cobrancaId: cobranca.id,
+        motivo: mensagemErroAsaasSegura(erro),
+      })
+    } finally {
+      // Rotaciona pedidos ainda pendentes, sem sobrescrever alterações concorrentes.
+      await db.cobrancaMatriculaAsaas.updateMany({
+        where: {
+          id: cobranca.id,
+          status: "PENDENTE",
+          ativa: true,
+          asaasPaymentId: cobranca.asaasPaymentId,
+          atualizadoEm: cobranca.atualizadoEm,
+        },
+        data: { atualizadoEm: new Date() },
+      })
+    }
+  }
+  return { ok: falhas === 0, analisadas, recebidas, falhas }
 }
 
 async function gerarCobrancaMatriculaInterna(
