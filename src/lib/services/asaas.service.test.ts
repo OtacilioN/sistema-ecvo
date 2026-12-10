@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => {
     solicitacaoMatricula: { findUnique: vi.fn() },
     operacaoIsencaoTrancamento: { findFirst: vi.fn() },
     $queryRaw: vi.fn(),
-    eventoWebhookAsaas: { createMany: vi.fn(), delete: vi.fn() },
+    eventoWebhookAsaas: { createMany: vi.fn(), delete: vi.fn(), findFirst: vi.fn() },
     clienteAsaas: { findUnique: vi.fn() },
     cobrancaMatriculaAsaas: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     cobrancaReativacaoAsaas: { findFirst: vi.fn() },
@@ -550,6 +550,122 @@ describe("processarWebhookAsaas", () => {
         valor: 100,
         pagoEm: new Date("2026-09-10T15:00:00.000Z"),
       }),
+    })
+  })
+
+  describe("Pix Automático recorrente", () => {
+    const cobranca = {
+      ...cobrancaLocal,
+      ativa: true,
+      contratoPixAutomaticoId: "contrato-1",
+      externalReference: "pixauto:contrato-1:2",
+      status: "RECEBIDA" as const,
+      tipo: "PIX_AUTOMATICO_RECORRENTE" as const,
+      valorCobrado: 90,
+      atualizadoEm: vencimento,
+      contratoPixAutomatico: {
+        asaasAuthorizationId: "auth-1",
+        asaasConciliationId: "conc-inicial",
+      },
+    }
+    const remota = {
+      ...pagamentoRemoto(),
+      externalReference: cobranca.externalReference,
+      value: 90,
+    }
+    const webhook = {
+      id: "evt_pix_recorrente",
+      event: "PAYMENT_RECEIVED",
+      payment: { id: "pay_1" },
+    }
+
+    beforeEach(() => {
+      mocks.tx.cobrancaAsaas.findFirst.mockImplementation((args) =>
+        args?.where?.OR ? cobranca : null,
+      )
+      mocks.tx.cobrancaAsaas.findUnique.mockResolvedValue(cobranca)
+      mocks.tx.eventoWebhookAsaas.findFirst.mockResolvedValue(null)
+      mocks.tx.mensalidade.findUnique.mockResolvedValue({
+        id: "mensalidade-1",
+        alunoId: "aluno-1",
+        competencia: "2026-09",
+        status: "VENCIDA",
+        valor: 120,
+        valorBase: 120,
+        valorComDesconto: 90,
+        vencimento,
+        aluno: { usuarioId: "usuario-1" },
+      })
+      mocks.obterCobrancaAsaas.mockResolvedValue(remota)
+    })
+
+    it("reconcilia o pagamento no vencimento com o agendamento da mesma cobrança e autorização", async () => {
+      mocks.db.cobrancaAsaas.findMany.mockResolvedValue([cobranca])
+      mocks.db.contratoPixAutomatico.findMany.mockResolvedValue([])
+      mocks.listarCobrancasAsaas.mockResolvedValue({ data: [remota] })
+      mocks.tx.cobrancaAsaas.findUniqueOrThrow.mockResolvedValue({ ...cobranca, splits: [] })
+      mocks.tx.eventoWebhookAsaas.findFirst.mockResolvedValue({ asaasEventId: "evt_agendado" })
+
+      const resultado = await reconciliarPendenciasAsaas({
+        somenteRecuperacao: true,
+        agora: new Date("2026-09-11T12:00:00.000Z"),
+      })
+
+      expect(resultado).toMatchObject({ ok: true, pagamentosAtualizados: 1 })
+      expect(mocks.tx.eventoWebhookAsaas.findFirst).toHaveBeenCalledWith({
+        where: {
+          evento: "PIX_AUTOMATIC_RECURRING_PAYMENT_INSTRUCTION_SCHEDULED",
+          asaasPaymentId: "pay_1",
+          asaasAuthorizationId: "auth-1",
+        },
+        select: { asaasEventId: true },
+      })
+      expect(mocks.tx.mensalidade.updateMany).toHaveBeenCalledWith({
+        where: { id: "mensalidade-1", status: { in: ["EM_ABERTO", "VENCIDA"] } },
+        data: {
+          status: "PAGA",
+          valor: 90,
+          pagoEm: new Date("2026-09-10T15:00:00.000Z"),
+          formaPagamento: "PIX_ASAAS",
+          cobrancaQuitacaoAsaasId: "cobranca-1",
+        },
+      })
+      expect(mocks.sincronizarStatusFinanceiroAluno).toHaveBeenCalledWith(mocks.tx, "aluno-1")
+    })
+
+    it("aguarda reentrega quando a autorização está ausente e não há agendamento correspondente", async () => {
+      expect(await processarWebhookAsaas(webhook)).toMatchObject({
+        ok: false,
+        motivo: "Autorização PIX Automático divergente no webhook.",
+      })
+      expect(mocks.tx.eventoWebhookAsaas.findFirst).toHaveBeenCalledOnce()
+      expect(mocks.tx.eventoWebhookAsaas.delete).toHaveBeenCalledWith({
+        where: { asaasEventId: webhook.id },
+      })
+      expect(mocks.tx.mensalidade.updateMany).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["na consulta", "auth-outra", null],
+      ["no evento", null, "auth-outra"],
+    ])("rejeita autorização divergente %s mesmo com agendamento", async (_, naConsulta, noEvento) => {
+      mocks.obterCobrancaAsaas.mockResolvedValue({
+        ...remota,
+        pixAutomaticAuthorizationId: naConsulta,
+      })
+      mocks.tx.eventoWebhookAsaas.findFirst.mockResolvedValue({ asaasEventId: "evt_agendado" })
+
+      const resultado = await processarWebhookAsaas({
+        ...webhook,
+        payment: { ...webhook.payment, pixAutomaticAuthorizationId: noEvento },
+      })
+
+      expect(resultado).toMatchObject({
+        ok: false,
+        motivo: "Autorização PIX Automático divergente no webhook.",
+      })
+      expect(mocks.tx.eventoWebhookAsaas.findFirst).not.toHaveBeenCalled()
+      expect(mocks.tx.mensalidade.updateMany).not.toHaveBeenCalled()
     })
   })
 
@@ -1838,7 +1954,12 @@ describe("processarWebhookAsaas", () => {
     })
   })
 
-  it("não confunde o estorno de um ciclo recorrente com o pagamento inicial", async () => {
+  it.each([
+    { cenario: "com autorização informada", autorizacao: "auth-1" },
+    { cenario: "com agendamento registrado", autorizacao: null },
+  ])("reabre um ciclo recorrente estornado $cenario sem cancelar o contrato", async ({
+    autorizacao,
+  }) => {
     const cobrancaRecorrente = {
       ...cobrancaLocal,
       id: "cobranca-ciclo-2",
@@ -1858,8 +1979,11 @@ describe("processarWebhookAsaas", () => {
       id: "pay-ciclo-2",
       conciliationIdentifier: "conc-ciclo-2",
       externalReference: "pixauto:contrato-1:2",
-      pixAutomaticAuthorizationId: "auth-1",
+      pixAutomaticAuthorizationId: autorizacao,
     })
+    mocks.tx.eventoWebhookAsaas.findFirst.mockResolvedValue(
+      autorizacao ? null : { asaasEventId: "evt_agendado_ciclo_2" },
+    )
     mocks.db.cobrancaAsaas.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
     mocks.tx.cobrancaAsaas.findFirst.mockImplementation((args) =>
       args?.where?.OR ? cobrancaRecorrente : null,
@@ -1877,12 +2001,13 @@ describe("processarWebhookAsaas", () => {
       aluno: { usuarioId: "usuario-1" },
     })
 
-    await processarWebhookAsaas({
+    const resultado = await processarWebhookAsaas({
       id: "evt_estorno_ciclo_2",
       event: "PAYMENT_REFUNDED",
       payment: { id: "pay-ciclo-2" },
     })
 
+    expect(resultado).toEqual({ ok: true, duplicado: false })
     expect(mocks.cancelarAutorizacaoPixAutomaticoAsaas).not.toHaveBeenCalled()
     expect(mocks.tx.contratoPixAutomatico.update).not.toHaveBeenCalled()
     expect(mocks.tx.mensalidade.updateMany).toHaveBeenCalledWith(

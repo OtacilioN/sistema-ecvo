@@ -2849,9 +2849,10 @@ async function localizarCobrancaWebhook(
   return inicial
 }
 
-function divergenciaPagamentoWebhook(
+async function divergenciaPagamentoWebhook(
   cobranca: CobrancaParaValidacaoWebhook,
   pagamento: NonNullable<WebhookAsaas["payment"]>,
+  agendamentoPix?: { tx: Prisma.TransactionClient; autorizacaoDoEvento?: string | null },
 ) {
   if (cobranca.asaasPaymentId && cobranca.asaasPaymentId !== pagamento.id) {
     return "Identificador da cobrança divergente no webhook."
@@ -2899,14 +2900,33 @@ function divergenciaPagamentoWebhook(
       ? null
       : (cobranca.contratoPixAutomatico?.asaasAuthorizationId ?? null)
   const autorizacaoRecebida = pagamento.pixAutomaticAuthorizationId ?? null
-  if (
+  const autorizacaoDivergente =
     cobranca.tipo === "PIX_AUTOMATICO_INICIAL"
       ? autorizacaoRecebida !== null && autorizacaoEsperada !== autorizacaoRecebida
       : autorizacaoEsperada !== autorizacaoRecebida
+  if (!autorizacaoDivergente) return null
+
+  // A instrução autenticada vincula a cobrança à autorização quando a consulta omite o ID.
+  if (
+    agendamentoPix &&
+    cobranca.tipo === "PIX_AUTOMATICO_RECORRENTE" &&
+    autorizacaoEsperada !== null &&
+    autorizacaoRecebida === null &&
+    cobranca.asaasPaymentId === pagamento.id &&
+    (!agendamentoPix.autorizacaoDoEvento ||
+      agendamentoPix.autorizacaoDoEvento === autorizacaoEsperada)
   ) {
-    return "Autorização PIX Automático divergente no webhook."
+    const agendamento = await agendamentoPix.tx.eventoWebhookAsaas.findFirst({
+      where: {
+        evento: "PIX_AUTOMATIC_RECURRING_PAYMENT_INSTRUCTION_SCHEDULED",
+        asaasPaymentId: pagamento.id,
+        asaasAuthorizationId: autorizacaoEsperada,
+      },
+      select: { asaasEventId: true },
+    })
+    if (agendamento) return null
   }
-  return null
+  return "Autorização PIX Automático divergente no webhook."
 }
 
 async function obterCobrancaRemotaParaCancelamento(cobranca: CobrancaOperacional) {
@@ -2928,7 +2948,7 @@ async function cancelarCobrancaRemotaPendente(
   const remota = await obterCobrancaRemotaParaCancelamento(cobranca)
   if (!remota) return { estado: "AUSENTE" as const }
 
-  const divergencia = divergenciaPagamentoWebhook(cobranca, {
+  const divergencia = await divergenciaPagamentoWebhook(cobranca, {
     id: remota.id,
     customer: remota.customer,
     billingType: remota.billingType,
@@ -3282,7 +3302,7 @@ async function bloquearWebhookComSplitInesperadoDaContingencia(
   return true
 }
 
-async function aplicarWebhookAsaas(webhook: WebhookAsaas) {
+async function aplicarWebhookAsaas(webhook: WebhookAsaas, autorizacaoDoEvento?: string | null) {
   const authorizationId = idAutorizacaoDoWebhook(webhook)
   const paymentInstructionId = idPagamentoInstrucaoDoWebhook(webhook)
   const notificacoesParaEnviar: Parameters<typeof enviarPushParaNotificacoes>[0] = []
@@ -3418,7 +3438,15 @@ async function aplicarWebhookAsaas(webhook: WebhookAsaas) {
         })
         if (!estadoAtual) return { ok: true as const, duplicado: false }
 
-        const divergencia = divergenciaPagamentoWebhook(cobranca, webhook.payment)
+        const agendamentoPix =
+          statusPagamento === "RECEBIDA" || statusPagamento === "ESTORNADA"
+            ? { tx, autorizacaoDoEvento }
+            : undefined
+        const divergencia = await divergenciaPagamentoWebhook(
+          cobranca,
+          webhook.payment,
+          agendamentoPix,
+        )
         if (divergencia) {
           const statusDivergente = ["RECEBIDA", "ESTORNADA"].includes(estadoAtual.status)
             ? estadoAtual.status
@@ -3943,7 +3971,7 @@ export async function processarWebhookAsaas(webhook: WebhookAsaas) {
       throw new Error("A cobrança consultada no Asaas não está em um estado conciliável.")
     }
     await cancelarAutorizacaoRemotaSeEstornoInicial(remota)
-    return aplicarWebhookAsaas({
+    const webhookConsultado: WebhookAsaas = {
       ...webhook,
       event: eventoAtual,
       payment: {
@@ -3960,7 +3988,8 @@ export async function processarWebhookAsaas(webhook: WebhookAsaas) {
         pixAutomaticAuthorizationId: remota.pixAutomaticAuthorizationId,
         split: remota.split,
       },
-    })
+    }
+    return aplicarWebhookAsaas(webhookConsultado, webhook.payment.pixAutomaticAuthorizationId)
   }
 
   const authorizationId = idAutorizacaoDoWebhook(webhook)
