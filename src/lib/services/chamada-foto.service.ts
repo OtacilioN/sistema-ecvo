@@ -12,9 +12,9 @@ import { db } from "@/lib/db"
 import { filtroMensalidadeVencida, realizarCheckin } from "@/lib/services/checkin.service"
 import { menorDeIdade } from "@/lib/termo-responsabilidade"
 
-type Autor = { id: string; papel: Papel; professor: { id: string } | null }
+export type AutorChamadaFoto = { id: string; papel: Papel; professor: { id: string } | null }
 
-type AulaChamadaFoto = {
+export type AulaChamadaFoto = {
   id: string
   professorId: string | null
   inicio: Date
@@ -32,17 +32,27 @@ function chamadaFotoHabilitada() {
   return process.env.NEXT_PUBLIC_PHOTO_ATTENDANCE_ENABLED === "1"
 }
 
-export function aulaDisponivelChamadaFoto(aula: AulaChamadaFoto, autor: Autor, agora = new Date()) {
-  const professorResponsavel = aula.professorId ?? aula.turma.professorId
+export function aulaNaJanelaChamadaFoto(aula: AulaChamadaFoto, agora = new Date()) {
   return (
     chamadaFotoHabilitada() &&
     !aula.cancelada &&
     aula.turma.ativa &&
     aula.turma.modalidade.ativa &&
-    (autor.papel === "GESTOR" ||
-      (autor.papel === "PROFESSOR" && autor.professor?.id === professorResponsavel)) &&
     agora <= aula.fim &&
     podeRealizarCheckinNaJanela({ inicioAula: aula.inicio, fimAula: aula.fim, agora })
+  )
+}
+
+export function aulaDisponivelChamadaFoto(
+  aula: AulaChamadaFoto,
+  autor: AutorChamadaFoto,
+  agora = new Date(),
+) {
+  const professorResponsavel = aula.professorId ?? aula.turma.professorId
+  return (
+    aulaNaJanelaChamadaFoto(aula, agora) &&
+    (autor.papel === "GESTOR" ||
+      (autor.papel === "PROFESSOR" && autor.professor?.id === professorResponsavel))
   )
 }
 
@@ -51,7 +61,7 @@ const MENSAGEM_AULA_INDISPONIVEL =
 
 async function obterAula(
   aulaId: string,
-  autor: Autor,
+  autor: AutorChamadaFoto,
   agora?: Date,
   client: Prisma.TransactionClient = db,
 ) {
@@ -120,7 +130,10 @@ function inadimplenteNaAula(aluno: AlunoDaFoto) {
 }
 
 /** Candidatos para referência temporária, restritos à modalidade da aula. */
-export async function listarCandidatosReferenciaChamadaFoto(aulaId: string, autor: Autor) {
+export async function listarCandidatosReferenciaChamadaFoto(
+  aulaId: string,
+  autor: AutorChamadaFoto,
+) {
   const aula = await obterAula(aulaId, autor)
   if (!aula) return { erro: MENSAGEM_AULA_INDISPONIVEL }
 
@@ -141,7 +154,11 @@ export async function listarCandidatosReferenciaChamadaFoto(aulaId: string, auto
 }
 
 /** O navegador já fez as correspondências. Retorna somente os dados do relatório. */
-export async function consultarChamadaFoto(aulaId: string, autor: Autor, alunoIds: string[]) {
+export async function consultarChamadaFoto(
+  aulaId: string,
+  autor: AutorChamadaFoto,
+  alunoIds: string[],
+) {
   const aula = await obterAula(aulaId, autor)
   if (!aula) return { erro: MENSAGEM_AULA_INDISPONIVEL }
 
@@ -158,7 +175,11 @@ export async function consultarChamadaFoto(aulaId: string, autor: Autor, alunoId
   return { sugestoes }
 }
 
-export async function buscarAlunoChamadaFoto(aulaId: string, autor: Autor, busca: string) {
+export async function buscarAlunoChamadaFoto(
+  aulaId: string,
+  autor: AutorChamadaFoto,
+  busca: string,
+) {
   if (!(await obterAula(aulaId, autor))) return { erro: MENSAGEM_AULA_INDISPONIVEL }
   const alunos = await db.aluno.findMany({
     where: {
@@ -179,7 +200,7 @@ export async function buscarAlunoChamadaFoto(aulaId: string, autor: Autor, busca
 async function registrarPessoa(
   tx: Prisma.TransactionClient,
   aulaId: string,
-  autor: Autor,
+  autor: AutorChamadaFoto,
   selecao: SelecaoChamadaFoto,
 ): Promise<ResultadoChamadaFoto> {
   const { alunoId, identificadoPorFoto } = selecao
@@ -236,7 +257,7 @@ async function registrarPessoa(
 
 export async function registrarChamadaFoto(
   aulaId: string,
-  autor: Autor,
+  autor: AutorChamadaFoto,
   selecoes: SelecaoChamadaFoto[],
 ) {
   if (!(await obterAula(aulaId, autor))) return { erro: MENSAGEM_AULA_INDISPONIVEL }

@@ -3,11 +3,13 @@ import { AtualizacaoAula } from "@/app/(professor)/professor/aula/[id]/atualizac
 import { FormNoShows } from "@/app/(professor)/professor/aula/[id]/form-no-shows"
 import { LinhaPresenca } from "@/app/(professor)/professor/aula/[id]/linha-presenca"
 import { TentativasInadimplencia } from "@/app/(professor)/professor/aula/[id]/tentativas-inadimplencia"
+import { ChamadaFoto } from "@/components/checkin/chamada-foto"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { exigirGestao } from "@/lib/auth/dal"
 import { obterJanelaAtualizacaoAula } from "@/lib/janela-atualizacao-aula"
 import { carregarMonitoramentoAula } from "@/lib/services/aula-monitoramento.service"
+import { aulaDisponivelChamadaFoto } from "@/lib/services/chamada-foto.service"
 import { formatarDataExtenso, formatarHora } from "@/lib/utils/datas"
 
 export const dynamic = "force-dynamic"
@@ -44,6 +46,8 @@ export default async function AulaGestaoDetalhe({ params }: { params: Promise<{ 
       </div>
 
       {podeEditar && podeProcessarNoShow && <FormNoShows aulaId={aula.id} />}
+
+      {aulaDisponivelChamadaFoto(aula, usuario, agora) && <ChamadaFoto aulaId={aula.id} />}
 
       <TentativasInadimplencia tentativas={tentativasInadimplentes} />
 

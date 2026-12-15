@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { alunoComMatriculaCancelada } from "@/lib/alunos/status"
+import { ROTA_CHAMADA } from "@/lib/auth/chamada-rapida"
 import {
   exigirPapel,
   getUsuarioAtual,
@@ -12,6 +13,7 @@ import {
 import { credenciaisDeMatriculaAguardandoProfessor } from "@/lib/auth/matricula-pendente"
 import { verificarSenha } from "@/lib/auth/senha"
 import { criarSessao, destruirSessao } from "@/lib/auth/session"
+import { ID_PAINEL_CHAMADA_FOTO } from "@/lib/chamada-foto"
 import { db } from "@/lib/db"
 import { MENSAGEM_MATRICULA_AGUARDANDO_PROFESSOR } from "@/lib/matricula-mensagens"
 import { trancarAvulsosExpirados } from "@/lib/services/matricula-trancada.service"
@@ -28,6 +30,8 @@ import {
   loginSchema,
   redefinirSenhaUsuarioSchema,
 } from "@/lib/validations/auth"
+
+import { aulaChamadaFotoSchema } from "@/lib/validations/chamada-foto"
 
 export type EstadoLogin = { erro?: string; aviso?: string } | undefined
 export type EstadoSenha = { erro?: string; ok?: boolean } | undefined
@@ -90,6 +94,12 @@ export async function entrar(_anterior: EstadoLogin, formData: FormData): Promis
   })
   if (usuario.papel === "ALUNO" && usuario.aluno?.status === "TRANCADO") {
     redirect(ROTA_REATIVACAO_MATRICULA)
+  }
+  const aulaChamadaFoto = aulaChamadaFotoSchema.safeParse(formData.get("aulaChamadaFoto"))
+  if (aulaChamadaFoto.success && (usuario.papel === "GESTOR" || usuario.papel === "PROFESSOR")) {
+    redirect(
+      `${ROTA_CHAMADA}?aulaId=${encodeURIComponent(aulaChamadaFoto.data)}#${ID_PAINEL_CHAMADA_FOTO}`,
+    )
   }
   redirect(HOME_POR_PAPEL[usuario.papel])
 }

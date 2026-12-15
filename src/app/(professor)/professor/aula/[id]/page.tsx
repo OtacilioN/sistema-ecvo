@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation"
+import { ChamadaFoto } from "@/components/checkin/chamada-foto"
 import { montarLinhasPainelAula, PainelAulaCheckin } from "@/components/checkin/painel-aula-checkin"
 import { Badge } from "@/components/ui/badge"
 import { exigirPapel } from "@/lib/auth/dal"
@@ -7,7 +8,6 @@ import { carregarMonitoramentoAula } from "@/lib/services/aula-monitoramento.ser
 import { aulaDisponivelChamadaFoto } from "@/lib/services/chamada-foto.service"
 import { formatarDataExtenso, formatarHora } from "@/lib/utils/datas"
 import { AtualizacaoAula } from "./atualizacao-aula"
-import { ChamadaFoto } from "./chamada-foto"
 import { FormNoShows } from "./form-no-shows"
 
 export const dynamic = "force-dynamic"

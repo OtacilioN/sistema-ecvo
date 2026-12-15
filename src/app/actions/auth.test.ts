@@ -17,7 +17,12 @@ vi.mock("next/navigation", () => ({
   },
 }))
 vi.mock("@/lib/auth/dal", () => ({
-  HOME_POR_PAPEL: { ALUNO: "/aluno", GESTOR: "/gestao", PROFESSOR: "/professor" },
+  HOME_POR_PAPEL: {
+    ALUNO: "/aluno",
+    GESTOR: "/gestao",
+    PROFESSOR: "/professor",
+    SECRETARIA: "/gestao",
+  },
   ROTA_REATIVACAO_MATRICULA: "/reativar-matricula",
   exigirPapel: vi.fn(),
   getUsuarioAtual: vi.fn(),
@@ -119,6 +124,30 @@ describe("login de aluno avulso vencido", () => {
     })
     expect(mocks.criarSessao).not.toHaveBeenCalled()
     expect(mocks.trancarInadimplentes).not.toHaveBeenCalled()
+  })
+})
+
+describe("login vindo da chamada por QR", () => {
+  it.each([
+    "GESTOR",
+    "PROFESSOR",
+  ])("leva %s à chamada por foto da aula selecionada", async (papel) => {
+    mocks.usuario.mockResolvedValue({ ...usuario, papel, aluno: null })
+    const form = dados()
+    form.set("aulaChamadaFoto", "aula-selecionada")
+
+    await expect(entrar(undefined, form)).rejects.toThrow(
+      "redirect:/gestao/checkin?aulaId=aula-selecionada#chamada-por-foto",
+    )
+    expect(mocks.criarSessao).toHaveBeenCalledOnce()
+  })
+
+  it("encaminha a Secretaria para a área de gestão", async () => {
+    mocks.usuario.mockResolvedValue({ ...usuario, papel: "SECRETARIA", aluno: null })
+    const form = dados()
+    form.set("aulaChamadaFoto", "aula-selecionada")
+
+    await expect(entrar(undefined, form)).rejects.toThrow(/^redirect:\/gestao$/)
   })
 })
 

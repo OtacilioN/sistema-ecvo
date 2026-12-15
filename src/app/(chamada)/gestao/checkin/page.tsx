@@ -31,6 +31,7 @@ export default async function CheckinPage({ searchParams }: { searchParams: Sear
           searchParams={searchParams}
           podeEditar={usuario.papel === "GESTOR"}
           mostrarQrCode={!professor}
+          autorChamadaFoto={usuario}
         />
       </PainelShell>
     )

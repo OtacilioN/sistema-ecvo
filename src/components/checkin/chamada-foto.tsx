@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import {
   type AlunoChamadaFoto,
+  ID_PAINEL_CHAMADA_FOTO,
   MAX_PESSOAS_CHAMADA_FOTO,
   type ResultadoChamadaFoto,
   type SugestaoChamadaFoto,
@@ -375,7 +376,7 @@ function ChamadaFotoPainel({ aulaId }: { aulaId: string }) {
   ).length
 
   return (
-    <Card>
+    <Card id={ID_PAINEL_CHAMADA_FOTO} className="scroll-mt-20">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
         <div className="flex flex-wrap items-center gap-2">
           <ScanFace className="size-5 text-primary" aria-hidden />

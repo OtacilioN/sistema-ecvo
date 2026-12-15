@@ -7,7 +7,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
-export function LoginForm({ mensagemInicial }: { mensagemInicial?: string }) {
+export function LoginForm({
+  mensagemInicial,
+  aulaChamadaFoto,
+}: {
+  mensagemInicial?: string
+  aulaChamadaFoto?: string
+}) {
   const [estado, formAction, pending] = useActionState(entrar, undefined)
 
   function aoTeclar(evento: KeyboardEvent<HTMLFormElement>) {
@@ -25,6 +31,7 @@ export function LoginForm({ mensagemInicial }: { mensagemInicial?: string }) {
 
   return (
     <form action={formAction} className="flex flex-col gap-4" onKeyDown={aoTeclar}>
+      {aulaChamadaFoto && <input type="hidden" name="aulaChamadaFoto" value={aulaChamadaFoto} />}
       <div className="flex flex-col gap-2">
         <Label htmlFor="email">E-mail</Label>
         <Input

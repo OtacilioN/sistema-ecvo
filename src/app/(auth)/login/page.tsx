@@ -3,6 +3,7 @@ import Link from "next/link"
 import { Marca } from "@/components/marca"
 import { BotaoInstalarApp } from "@/components/pwa-install-button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { aulaChamadaFotoSchema } from "@/lib/validations/chamada-foto"
 import { LoginForm } from "./login-form"
 
 export const metadata: Metadata = { title: "Entrar" }
@@ -10,9 +11,10 @@ export const metadata: Metadata = { title: "Entrar" }
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ motivo?: string | string[] }>
+  searchParams?: Promise<{ motivo?: string | string[]; aulaChamadaFoto?: string | string[] }>
 }) {
   const params = await searchParams
+  const aulaChamadaFoto = aulaChamadaFotoSchema.safeParse(params?.aulaChamadaFoto)
   const motivo = Array.isArray(params?.motivo) ? params?.motivo[0] : params?.motivo
   const mensagemInicial =
     motivo === "matricula-cancelada" ? "Matrícula cancelada. Procure a gestão." : undefined
@@ -25,10 +27,14 @@ export default async function LoginPage({
       <Card>
         <CardHeader>
           <CardTitle className="text-xl">Acessar o sistema</CardTitle>
-          <CardDescription>Entre com seu e-mail e senha.</CardDescription>
+          <CardDescription>
+            {aulaChamadaFoto.success
+              ? "Entre com seu e-mail e senha para abrir a chamada por foto."
+              : "Entre com seu e-mail e senha."}
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          <LoginForm mensagemInicial={mensagemInicial} />
+          <LoginForm mensagemInicial={mensagemInicial} aulaChamadaFoto={aulaChamadaFoto.data} />
         </CardContent>
       </Card>
       <p className="mt-4 text-center text-sm text-muted-foreground">

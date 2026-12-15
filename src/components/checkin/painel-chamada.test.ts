@@ -23,6 +23,10 @@ vi.mock("@/app/(gestor)/gestao/checkin/seletor-aula-checkin", () => ({
   SeletorAulaCheckin: mocks.seletor,
 }))
 vi.mock("@/components/checkin/acoes-card-aluno", () => ({ AcoesCardAlunoCheckin: mocks.acoes }))
+vi.mock("@/components/checkin/chamada-foto", () => ({
+  ChamadaFoto: ({ aulaId }: { aulaId: string }) =>
+    React.createElement("div", { "data-chamada-foto": aulaId }),
+}))
 vi.mock("@/components/checkin/use-atualizacao-automatica-aula", () => ({
   useAtualizacaoAutomaticaAula: mocks.atualizar,
 }))
@@ -40,12 +44,16 @@ const aula = {
   fim: new Date("2026-11-04T19:00:00-03:00"),
   duracaoMin: 60,
   cancelada: false,
+  professorId: "professor-da-aula",
   professor: { usuario: { nome: "Professor da aula" } },
   turma: {
     nome: "Turma da noite",
     local: "Tatame",
     ehEvento: false,
-    modalidade: { nome: "Jiu-Jitsu" },
+    ativa: true,
+    professorId: "professor-da-turma",
+    modalidadeId: "jiu-jitsu",
+    modalidade: { nome: "Jiu-Jitsu", ativa: true },
     professor: null,
   },
 }
@@ -103,6 +111,7 @@ describe("PainelChamada", () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   })
 
   it("soma check-ins com e sem agendamento, sem subtrair bloqueio anterior", async () => {
@@ -170,6 +179,48 @@ describe("PainelChamada", () => {
 
     expect(mocks.atualizar).toHaveBeenCalledWith(null, expect.any(Function))
     expect(html).toContain("Atualizar chamada")
+  })
+
+  it.each([
+    { papel: "GESTOR", professor: null, mostraPainel: true },
+    { papel: "PROFESSOR", professor: { id: "professor-da-aula" }, mostraPainel: true },
+    { papel: "PROFESSOR", professor: { id: "professor-da-turma" }, mostraPainel: false },
+    { papel: "SECRETARIA", professor: null, mostraPainel: false },
+  ] as const)("respeita o perfil $papel e o professor efetivo da aula", async ({
+    papel,
+    professor,
+    mostraPainel,
+  }) => {
+    vi.stubEnv("NEXT_PUBLIC_PHOTO_ATTENDANCE_ENABLED", "1")
+
+    const html = await renderizar({ autorChamadaFoto: { id: "usuario", papel, professor } })
+
+    expect(html.includes('data-chamada-foto="aula-hoje"')).toBe(mostraPainel)
+  })
+
+  it("encaminha ao login com a aula selecionada no QR de consulta", async () => {
+    vi.stubEnv("NEXT_PUBLIC_PHOTO_ATTENDANCE_ENABLED", "1")
+    mocks.aulas.mockResolvedValue([aula, { ...aula, id: "aula-selecionada" }])
+
+    const html = await renderizar({
+      acessoRapido: true,
+      searchParams: Promise.resolve({ aulaId: "aula-selecionada", acesso: "chave-de-teste" }),
+    })
+
+    expect(html).toContain('href="/login?aulaChamadaFoto=aula-selecionada"')
+    expect(html).toContain("Entrar para usar chamada por foto")
+    expect(html).not.toContain("data-chamada-foto")
+    expect(html).not.toContain("chave-de-teste")
+    expect(mocks.acoes).not.toHaveBeenCalled()
+  })
+
+  it("oculta a chamada por foto após a aula", async () => {
+    vi.stubEnv("NEXT_PUBLIC_PHOTO_ATTENDANCE_ENABLED", "1")
+    vi.setSystemTime(new Date("2026-11-04T19:01:00-03:00"))
+
+    const html = await renderizar({ acessoRapido: true })
+
+    expect(html).not.toContain("Entrar para usar chamada por foto")
   })
 
   it("mantém o acesso rápido em hoje, com consulta mínima e sem observações ou edição", async () => {

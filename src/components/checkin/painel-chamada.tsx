@@ -1,6 +1,15 @@
 import { addDays, format } from "date-fns"
 import { fromZonedTime } from "date-fns-tz"
-import { AlertTriangle, Check, Circle, Clock3, QrCode, ShieldAlert, UsersRound } from "lucide-react"
+import {
+  AlertTriangle,
+  Check,
+  Circle,
+  Clock3,
+  QrCode,
+  ScanFace,
+  ShieldAlert,
+  UsersRound,
+} from "lucide-react"
 import Link from "next/link"
 import { z } from "zod"
 import {
@@ -9,6 +18,7 @@ import {
 } from "@/app/(gestor)/gestao/checkin/seletor-aula-checkin"
 import { AcoesCardAlunoCheckin } from "@/components/checkin/acoes-card-aluno"
 import { AtualizarChamada } from "@/components/checkin/atualizar-chamada"
+import { ChamadaFoto } from "@/components/checkin/chamada-foto"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { CabecalhoPagina } from "@/components/ui/cabecalho-pagina"
@@ -20,6 +30,12 @@ import {
 import { db } from "@/lib/db"
 import { obterJanelaAtualizacaoAula } from "@/lib/janela-atualizacao-aula"
 import { carregarMonitoramentoAula } from "@/lib/services/aula-monitoramento.service"
+import {
+  type AulaChamadaFoto,
+  type AutorChamadaFoto,
+  aulaDisponivelChamadaFoto,
+  aulaNaJanelaChamadaFoto,
+} from "@/lib/services/chamada-foto.service"
 import { carregarChamadaRapida } from "@/lib/services/chamada-rapida.service"
 import { cn } from "@/lib/utils"
 import {
@@ -40,12 +56,8 @@ export type SearchParams = Promise<{
   acesso?: string | string[]
 }>
 
-type AulaDoDia = {
-  id: string
-  inicio: Date
-  fim: Date
+type AulaDoDia = AulaChamadaFoto & {
   duracaoMin: number
-  cancelada: boolean
   professor: { usuario: { nome: string } } | null
   turma: {
     nome: string | null
@@ -297,11 +309,13 @@ export async function PainelChamada({
   podeEditar,
   acessoRapido = false,
   mostrarQrCode = true,
+  autorChamadaFoto,
 }: {
   searchParams: SearchParams
   podeEditar: boolean
   acessoRapido?: boolean
   mostrarQrCode?: boolean
+  autorChamadaFoto?: AutorChamadaFoto
 }) {
   const params = await searchParams
   const agora = new Date()
@@ -324,7 +338,7 @@ export async function PainelChamada({
       professor: { select: { usuario: { select: { nome: true } } } },
       turma: {
         include: {
-          modalidade: { select: { nome: true } },
+          modalidade: { select: { nome: true, ativa: true } },
           professor: { select: { usuario: { select: { nome: true } } } },
         },
       },
@@ -444,6 +458,23 @@ export async function PainelChamada({
           somenteHoje={acessoRapido}
         />
       </section>
+
+      {aulaSelecionada &&
+        (acessoRapido
+          ? aulaNaJanelaChamadaFoto(aulaSelecionada, agora) && (
+              <Button asChild variant="outline">
+                <Link
+                  href={`/login?aulaChamadaFoto=${encodeURIComponent(aulaSelecionada.id)}`}
+                  prefetch={false}
+                >
+                  <ScanFace aria-hidden /> Entrar para usar chamada por foto
+                </Link>
+              </Button>
+            )
+          : autorChamadaFoto &&
+            aulaDisponivelChamadaFoto(aulaSelecionada, autorChamadaFoto, agora) && (
+              <ChamadaFoto aulaId={aulaSelecionada.id} />
+            ))}
 
       {aulaSelecionada && (
         <>
