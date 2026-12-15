@@ -1,8 +1,10 @@
+import Link from "next/link"
 import { redirect } from "next/navigation"
 import QRCode from "qrcode"
 import { sair } from "@/app/actions/auth"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { exigirAlunoTrancado } from "@/lib/auth/dal"
+import { ROTA_PARTICIPACAO_CHAMADA_FOTO } from "@/lib/chamada-foto"
 import { db } from "@/lib/db"
 import { emitirPixReativacao } from "@/lib/services/pix-reativacao.service"
 import { formatarBRL } from "@/lib/utils/formato"
@@ -14,7 +16,10 @@ export default async function Page() {
   const { alunoId, usuario } = await exigirAlunoTrancado()
   const cobranca = await emitirPixReativacao({ alunoId, autorId: usuario.id })
   // A conciliação pode ter reativado o aluno durante a recuperação do PIX.
-  const aluno = await db.aluno.findUnique({ where: { id: alunoId }, select: { status: true } })
+  const aluno = await db.aluno.findUnique({
+    where: { id: alunoId },
+    select: { status: true, referenciaChamadaFoto: { select: { id: true } } },
+  })
   if (aluno?.status === "ATIVO" || aluno?.status === "INADIMPLENTE") redirect("/aluno")
 
   const erro = cobranca.ok ? undefined : cobranca.motivo
@@ -59,6 +64,14 @@ export default async function Page() {
           qrCodeDataUrl={qrCodeDataUrl}
           qrExpiraEmMs={pixCopiaECola ? qrExpiraEmMs : undefined}
         />
+        {aluno?.referenciaChamadaFoto && (
+          <Link
+            href={ROTA_PARTICIPACAO_CHAMADA_FOTO}
+            className="inline-block text-sm text-primary hover:underline"
+          >
+            Gerenciar autorização da chamada por foto
+          </Link>
+        )}
         <form action={sair}>
           <button type="submit" className="text-sm text-muted-foreground underline">
             Sair da conta

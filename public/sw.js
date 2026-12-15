@@ -37,7 +37,7 @@ function podeSalvar(response) {
 }
 
 function ehPaginaSemCache(endereco) {
-  return ["/gestao/checkin", "/redefinir-senha"].includes(
+  return ["/gestao/checkin", "/redefinir-senha", "/participacao-chamada-foto"].includes(
     new URL(endereco, self.location.origin).pathname.replace(/\/+$/, ""),
   )
 }
@@ -150,8 +150,7 @@ async function cacheFirst(request) {
 
 async function networkFirstPagina(request) {
   const cache = await caches.open(CACHE_PAGINAS)
-  // Estas páginas contêm segredos na URL. Nunca persista a resposta nem use
-  // uma cópia offline que contorne a expiração do acesso.
+  // Páginas com dados sensíveis ou acesso temporário exigem consulta online.
   const permiteCache = !ehPaginaSemCache(request.url)
 
   try {

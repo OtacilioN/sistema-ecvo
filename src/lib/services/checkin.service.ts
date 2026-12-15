@@ -3,6 +3,7 @@ import type {
   BloqueioInadimplencia,
   OrigemCheckin,
   PoliticaCheckinSemComparecimento,
+  Prisma,
   StatusAluno,
   TipoAluno,
 } from "@prisma/client"
@@ -324,9 +325,9 @@ async function resolverAulaReferenciaCheckinAluno(params: {
   return { ok: true, aulaId: referencia.id, associadoAutomaticamente: true }
 }
 
-async function configuracao() {
+async function configuracao(client: Prisma.TransactionClient = db) {
   return (
-    (await db.configuracaoAcademia.findUnique({ where: { id: "default" } })) ?? {
+    (await client.configuracaoAcademia.findUnique({ where: { id: "default" } })) ?? {
       janelaComparecimentoHoras: 24,
       prazoCancelamentoHoras: 2,
       exigirComparecimentoParaCheckin: false,
@@ -338,13 +339,21 @@ async function configuracao() {
 }
 
 /** Há mensalidade vencida para o aluno? Mensalidade em aberto antes do vencimento não bloqueia. */
-async function mensalidadeEmDia(alunoId: string): Promise<boolean> {
-  const hoje = inicioDoDiaAcademia(new Date())
-  const pendente = await db.mensalidade.findFirst({
-    where: {
-      alunoId,
-      OR: [{ status: "VENCIDA" }, { status: "EM_ABERTO", vencimento: { lt: hoje } }],
-    },
+export function filtroMensalidadeVencida(agora = new Date()): Prisma.MensalidadeWhereInput {
+  return {
+    OR: [
+      { status: "VENCIDA" },
+      { status: "EM_ABERTO", vencimento: { lt: inicioDoDiaAcademia(agora) } },
+    ],
+  }
+}
+
+async function mensalidadeEmDia(
+  alunoId: string,
+  client: Prisma.TransactionClient,
+): Promise<boolean> {
+  const pendente = await client.mensalidade.findFirst({
+    where: { alunoId, ...filtroMensalidadeVencida() },
     select: { id: true },
   })
   return pendente === null
@@ -576,25 +585,30 @@ async function realizarCheckinComAulaReferencia(params: {
  * Realiza o check-in (RF-019..023). Em transação: cria o Checkin VÁLIDO, converte o
  * agendamento (se houver), credita as horas (= duração da aula) e grava o LogAuditoria.
  */
-export async function realizarCheckin(params: {
-  alunoId: string
-  aulaId: string
-  autorId: string // usuário que dispara a ação (o próprio aluno, gestor ou professor)
-  origem?: OrigemCheckin
-  retroativo?: boolean
-  lancadoPorId?: string // preenchido quando gestor/professor lança por outro
-  justificativa?: string
-  exigirJanelaCheckin?: boolean
-  bloquearInadimplenciaSempre?: boolean
-  confirmouCheckinPlataforma?: boolean
-  associadoAutomaticamente?: boolean
-  agora?: Date
-}): Promise<ResultadoCheckin> {
+export async function realizarCheckin(
+  params: {
+    alunoId: string
+    aulaId: string
+    autorId: string // usuário que dispara a ação (o próprio aluno, gestor ou professor)
+    origem?: OrigemCheckin
+    retroativo?: boolean
+    lancadoPorId?: string // preenchido quando gestor/professor lança por outro
+    justificativa?: string
+    exigirJanelaCheckin?: boolean
+    bloquearInadimplenciaSempre?: boolean
+    confirmouCheckinPlataforma?: boolean
+    associadoAutomaticamente?: boolean
+    agora?: Date
+  },
+  transacao?: Prisma.TransactionClient,
+): Promise<ResultadoCheckin> {
   const agora = params.agora ?? new Date()
-  const config = await configuracao()
+  const client = transacao ?? db
+  const config = await configuracao(client)
+  const porFoto = params.origem === "CHAMADA_FOTO"
 
   const [aluno, aula, jaCheckin, comparecimento, acessoAvulso] = await Promise.all([
-    db.aluno.findUnique({
+    client.aluno.findUnique({
       where: { id: params.alunoId },
       select: {
         status: true,
@@ -606,7 +620,7 @@ export async function realizarCheckin(params: {
         modalidadesPlano: { select: { modalidadeId: true, plataformaExterna: true } },
       },
     }),
-    db.aula.findUnique({
+    client.aula.findUnique({
       where: { id: params.aulaId },
       select: {
         id: true,
@@ -645,15 +659,15 @@ export async function realizarCheckin(params: {
         checkins: { where: { status: "VALIDO" }, select: { alunoId: true } },
       },
     }),
-    db.checkin.findUnique({
+    client.checkin.findUnique({
       where: { alunoId_aulaId: { alunoId: params.alunoId, aulaId: params.aulaId } },
       select: { id: true, status: true },
     }),
-    db.comparecimento.findUnique({
+    client.comparecimento.findUnique({
       where: { alunoId_aulaId: { alunoId: params.alunoId, aulaId: params.aulaId } },
       select: { id: true, status: true },
     }),
-    db.acessoAulaAvulsa.findFirst({
+    client.acessoAulaAvulsa.findFirst({
       where: { alunoId: params.alunoId, aulaId: params.aulaId, status: "ATIVO" },
       select: { id: true },
     }),
@@ -681,6 +695,9 @@ export async function realizarCheckin(params: {
     return { ok: false, motivo: "Aluno não está matriculado na modalidade desta aula." }
   }
   const lancadoPorTerceiro = Boolean(params.lancadoPorId)
+  if (porFoto && jaCheckin && jaCheckin.status !== "VALIDO") {
+    return { ok: false, motivo: "O registro existente precisa ser tratado na chamada da aula." }
+  }
   if (checkinImpedeNovoRegistro(jaCheckin?.status, lancadoPorTerceiro)) {
     return {
       ok: false,
@@ -691,7 +708,7 @@ export async function realizarCheckin(params: {
     }
   }
 
-  const outroCheckinNoDia = await db.checkin.findFirst({
+  const outroCheckinNoDia = await client.checkin.findFirst({
     where: filtroCheckinNaModalidadeNoDia({
       alunoId: params.alunoId,
       modalidadeId: aula.turma.modalidadeId,
@@ -709,15 +726,20 @@ export async function realizarCheckin(params: {
   }
 
   const regras = resolverRegrasTreino(config, aula.turma.modalidade)
-  const termoAceito = await termoResponsabilidadeAtualAceito(params.alunoId)
+  const termoAceito = await termoResponsabilidadeAtualAceito(params.alunoId, client)
   const modalidadeCobertaPeloPlano = aluno.modalidadesPlano.some(
     (modalidade) =>
       modalidade.modalidadeId === aula.turma.modalidadeId && !modalidade.plataformaExterna,
   )
   const mensalidadeInternaNaModalidade = modalidadeCobertaPeloPlano
-  const emDia = mensalidadeInternaNaModalidade ? await mensalidadeEmDia(params.alunoId) : true
+  const emDia = mensalidadeInternaNaModalidade
+    ? await mensalidadeEmDia(params.alunoId, client)
+    : true
   const inadimplente =
     aluno.status === "INADIMPLENTE" || (Boolean(mensalidadeInternaNaModalidade) && !emDia)
+  if (porFoto && inadimplente) {
+    return { ok: false, codigo: "INADIMPLENTE", motivo: "Mensalidade vencida." }
+  }
   const ocupacaoAula = new Set([
     ...aula.comparecimentos.map((item) => item.alunoId),
     ...aula.checkins.map((item) => item.alunoId),
@@ -774,7 +796,7 @@ export async function realizarCheckin(params: {
   const statusNovo = avaliacao.pendenteRevisao ? "PENDENTE_REVISAO" : "VALIDO"
   let checkinId: string
   try {
-    checkinId = await db.$transaction(async (tx) => {
+    const gravar = async (tx: Prisma.TransactionClient) => {
       // Serializa a modalidade para proteger o limite diário entre turmas e a ofensiva.
       await tx.$queryRaw`SELECT "id" FROM "Modalidade" WHERE "id" = ${aula.turma.modalidadeId} FOR UPDATE`
       // Serializa check-ins da mesma aula para revalidar duplicidade e capacidade sem corrida.
@@ -836,6 +858,11 @@ export async function realizarCheckin(params: {
         throw new ErroConcorrenciaCheckin("O acesso avulso não está disponível para esta aula.")
       }
 
+      if (porFoto && checkinAtual && checkinAtual.status !== "VALIDO") {
+        throw new ErroConcorrenciaCheckin(
+          "O registro existente precisa ser tratado na chamada da aula.",
+        )
+      }
       if (checkinImpedeNovoRegistro(checkinAtual?.status, lancadoPorTerceiro)) {
         throw new ErroConcorrenciaCheckin(
           checkinAtual?.status === "PENDENTE_REVISAO"
@@ -978,11 +1005,13 @@ export async function realizarCheckin(params: {
         await sincronizarOfensivasDaModalidade(tx, {
           modalidadeId: aulaAtual.turma.modalidadeId,
           agora,
+          ...(porFoto ? { alunoId: params.alunoId } : {}),
         })
       }
 
       return checkin.id
-    })
+    }
+    checkinId = transacao ? await gravar(transacao) : await db.$transaction(gravar)
   } catch (erro) {
     if (erro instanceof ErroConcorrenciaCheckin) {
       return { ok: false, motivo: erro.message, codigo: erro.codigo }

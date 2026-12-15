@@ -13,11 +13,16 @@ import { Badge, type BadgeProps } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { exigirAluno } from "@/lib/auth/dal"
+import { ROTA_PARTICIPACAO_CHAMADA_FOTO } from "@/lib/chamada-foto"
 import { db } from "@/lib/db"
 import { rotuloVencimentoMensalidade } from "@/lib/financeiro/vencimento"
 import { obterHistoricoObservacoesTecnicas } from "@/lib/services/aluno.service"
 import { mensalistaAdimplente, statusMensalidadeEfetivo } from "@/lib/services/financeiro.service"
 import { resumoHoras } from "@/lib/services/horas.service"
+import {
+  adultoChamadaFoto,
+  chamadaFotoHabilitada,
+} from "@/lib/services/referencia-chamada-foto.service"
 import {
   formatarData,
   formatarDataCivil,
@@ -76,6 +81,7 @@ const ROTULO_ORIGEM_CHECKIN: Record<OrigemCheckin, string> = {
   LANCADO_GESTOR: "Lançado pelo gestor",
   LANCADO_PROFESSOR: "Lançado pelo professor",
   WELLBHOOK: "Wellhub ou TotalPass via Wellbhook",
+  CHAMADA_FOTO: "Chamada por foto",
 }
 
 const ROTULO_COMPARECIMENTO: Record<StatusComparecimento, string> = {
@@ -109,7 +115,17 @@ export default async function Page({
     db.aluno.findUnique({
       where: { id: alunoId },
       include: {
-        usuario: { select: { id: true, nome: true, email: true, fotoUrl: true, ativo: true } },
+        usuario: {
+          select: {
+            id: true,
+            nome: true,
+            email: true,
+            fotoUrl: true,
+            ativo: true,
+            dataNascimento: true,
+          },
+        },
+        referenciaChamadaFoto: { select: { id: true } },
         modalidades: { select: { id: true, nome: true } },
         responsavel: true,
         plano: { select: { nome: true, valor: true } },
@@ -334,6 +350,16 @@ export default async function Page({
                 fotoUrl: fotoPerfilUrl,
               }}
             />
+            {(aluno.referenciaChamadaFoto ||
+              (chamadaFotoHabilitada() &&
+                adultoChamadaFoto(aluno.dataNascimento ?? aluno.usuario.dataNascimento))) && (
+              <Link
+                href={ROTA_PARTICIPACAO_CHAMADA_FOTO}
+                className="inline-block text-sm text-primary hover:underline"
+              >
+                Participação na chamada por foto
+              </Link>
+            )}
           </CardContent>
         </Card>
 

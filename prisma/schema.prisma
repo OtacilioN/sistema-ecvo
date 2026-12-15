@@ -53,6 +53,7 @@ enum OrigemCheckin {
   LANCADO_GESTOR
   LANCADO_PROFESSOR
   WELLBHOOK
+  CHAMADA_FOTO
 }
 
 enum StatusComparecimento {
@@ -341,6 +342,7 @@ model Aluno {
   modalidades                   Modalidade[]                   @relation("AlunoModalidade")
   comparecimentos               Comparecimento[]
   checkins                      Checkin[]
+  referenciaChamadaFoto         ReferenciaChamadaFoto?
   tentativasCheckinInadimplente TentativaCheckinInadimplente[]
   movimentosHoras               MovimentoHoras[]
   ofensivasTreino               OfensivaTreino[]
@@ -371,6 +373,16 @@ model Aluno {
 
   @@index([tipo])
   @@index([status])
+}
+
+model ReferenciaChamadaFoto {
+  id                  String   @id @default(cuid())
+  alunoId             String   @unique
+  aluno               Aluno    @relation(fields: [alunoId], references: [id], onDelete: Cascade)
+  modelo              String
+  vetorCifrado        String
+  versaoConsentimento String
+  autorizadoEm        DateTime @default(now())
 }
 
 model DocumentoAluno {

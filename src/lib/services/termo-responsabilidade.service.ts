@@ -23,8 +23,11 @@ export function todasDeclaracoesDoTermoAceitas(params: {
   return obrigatorias.every((id) => params.declaracoes.includes(id))
 }
 
-export async function termoResponsabilidadeAtualAceito(alunoId: string) {
-  const aceite = await db.aceiteTermoResponsabilidade.findUnique({
+export async function termoResponsabilidadeAtualAceito(
+  alunoId: string,
+  client: Prisma.TransactionClient = db,
+) {
+  const aceite = await client.aceiteTermoResponsabilidade.findUnique({
     where: {
       alunoId_termoVersao: {
         alunoId,

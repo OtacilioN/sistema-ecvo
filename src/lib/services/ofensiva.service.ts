@@ -169,11 +169,12 @@ function presencasDosCheckins(
 
 async function buscarPresencas(
   cliente: Cliente,
-  params: { modalidadeId?: string; apenasAlunosOperacionais?: boolean } = {},
+  params: { modalidadeId?: string; alunoId?: string; apenasAlunosOperacionais?: boolean } = {},
 ) {
   const checkins = await cliente.checkin.findMany({
     where: {
       status: "VALIDO",
+      ...(params.alunoId ? { alunoId: params.alunoId } : {}),
       ...(params.apenasAlunosOperacionais
         ? {
             aluno: {
@@ -210,20 +211,25 @@ async function buscarPresencas(
   return presencasDosCheckins(checkins)
 }
 
-/** Recalcula e materializa uma modalidade inteira, inclusive após correções retroativas. */
+/** Recalcula e materializa a ofensiva, inclusive após correções retroativas. */
 export async function sincronizarOfensivasDaModalidade(
   cliente: Cliente,
-  params: { modalidadeId: string; agora?: Date },
+  params: { modalidadeId: string; alunoId?: string; agora?: Date },
 ) {
   const hoje = formatarDataInput(params.agora ?? new Date())
-  const presencas = await buscarPresencas(cliente, { modalidadeId: params.modalidadeId })
+  const presencas = await buscarPresencas(cliente, {
+    modalidadeId: params.modalidadeId,
+    alunoId: params.alunoId,
+  })
   const estados = calcularOfensivas(presencas, hoje)
   const alunoIdsCalculados = estados.map((estado) => estado.alunoId)
 
   await cliente.ofensivaTreino.updateMany({
     where: {
       modalidadeId: params.modalidadeId,
-      ...(alunoIdsCalculados.length > 0 ? { alunoId: { notIn: alunoIdsCalculados } } : {}),
+      ...(params.alunoId || alunoIdsCalculados.length > 0
+        ? { alunoId: { equals: params.alunoId, notIn: alunoIdsCalculados } }
+        : {}),
     },
     data: {
       diasAtuais: 0,

@@ -13,7 +13,15 @@ export async function carregarMonitoramentoAula(aulaId: string) {
   const aula = await db.aula.findUnique({
     where: { id: aulaId },
     include: {
-      turma: { select: { modalidadeId: true, nome: true, modalidade: { select: { nome: true } } } },
+      turma: {
+        select: {
+          modalidadeId: true,
+          nome: true,
+          professorId: true,
+          ativa: true,
+          modalidade: { select: { nome: true, ativa: true } },
+        },
+      },
       comparecimentos: { select: { alunoId: true, status: true } },
       checkins: {
         where: { aluno: { status: { in: [...STATUS_ALUNO_OPERACIONAIS] } } },

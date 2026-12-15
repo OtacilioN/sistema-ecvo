@@ -4,14 +4,16 @@ import { Badge } from "@/components/ui/badge"
 import { exigirPapel } from "@/lib/auth/dal"
 import { obterJanelaAtualizacaoAula } from "@/lib/janela-atualizacao-aula"
 import { carregarMonitoramentoAula } from "@/lib/services/aula-monitoramento.service"
+import { aulaDisponivelChamadaFoto } from "@/lib/services/chamada-foto.service"
 import { formatarDataExtenso, formatarHora } from "@/lib/utils/datas"
 import { AtualizacaoAula } from "./atualizacao-aula"
+import { ChamadaFoto } from "./chamada-foto"
 import { FormNoShows } from "./form-no-shows"
 
 export const dynamic = "force-dynamic"
 
 export default async function AulaDetalhe({ params }: { params: Promise<{ id: string }> }) {
-  await exigirPapel("PROFESSOR", "GESTOR")
+  const usuario = await exigirPapel("PROFESSOR", "GESTOR")
   const { id } = await params
   const agora = new Date()
 
@@ -42,6 +44,8 @@ export default async function AulaDetalhe({ params }: { params: Promise<{ id: st
       </div>
 
       {podeProcessarNoShow && <FormNoShows aulaId={aula.id} />}
+
+      {aulaDisponivelChamadaFoto(aula, usuario, agora) && <ChamadaFoto aulaId={aula.id} />}
 
       <PainelAulaCheckin
         aulaId={aula.id}
