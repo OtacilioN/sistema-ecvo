@@ -75,6 +75,7 @@ const ROTULO_ORIGEM_CHECKIN: Record<OrigemCheckin, string> = {
   GEOLOCALIZACAO: "Geolocalização",
   LANCADO_GESTOR: "Lançado pelo gestor",
   LANCADO_PROFESSOR: "Lançado pelo professor",
+  WELLBHOOK: "Wellhub ou TotalPass via Wellbhook",
 }
 
 const ROTULO_COMPARECIMENTO: Record<StatusComparecimento, string> = {

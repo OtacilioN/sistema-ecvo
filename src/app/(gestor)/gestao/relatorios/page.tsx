@@ -474,6 +474,7 @@ const ROTULOS: Record<string, string> = {
   GEOLOCALIZACAO: "Geolocalização",
   LANCADO_GESTOR: "Lançado pelo gestor",
   LANCADO_PROFESSOR: "Lançado pelo professor",
+  WELLBHOOK: "Wellhub ou TotalPass via Wellbhook",
   // Status de agendamento
   CONFIRMADO: "Confirmados",
   LISTA_ESPERA: "Lista de espera",

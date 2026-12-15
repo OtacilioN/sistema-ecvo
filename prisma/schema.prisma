@@ -52,6 +52,7 @@ enum OrigemCheckin {
   GEOLOCALIZACAO
   LANCADO_GESTOR
   LANCADO_PROFESSOR
+  WELLBHOOK
 }
 
 enum StatusComparecimento {
@@ -348,6 +349,7 @@ model Aluno {
   pagamentos                    Pagamento[]
   inscricoesExame               InscricaoExame[]
   registrosImportados           RegistroImportado[]
+  vinculosWellbhook             VinculoWellbhook[]
   exclusoesRepasseExterno        ExclusaoRepasseExternoMensal[]
   documentos                    DocumentoAluno[]
   aceitesTermoResponsabilidade  AceiteTermoResponsabilidade[]
@@ -548,6 +550,35 @@ model Aula {
 
   @@unique([turmaId, inicio])
   @@index([inicio])
+}
+
+// Identidade confirmada pela gestão para o identificador estável do provedor.
+model VinculoWellbhook {
+  plataforma Plataforma
+  pessoaId   String
+  alunoId    String
+  aluno      Aluno      @relation(fields: [alunoId], references: [id], onDelete: Cascade)
+  criadoEm   DateTime   @default(now())
+
+  @@id([plataforma, pessoaId])
+  @@index([alunoId])
+}
+
+// Recibo idempotente e fila de revisão dos check-ins aprovados.
+model EventoWellbhook {
+  id           String     @id
+  plataforma   Plataforma
+  checkinExternoId String
+  pessoaId     String
+  nomePessoa   String?
+  ocorridoEm   DateTime
+  recebidoEm   DateTime   @default(now())
+  resolvidoEm  DateTime?
+  motivo       String?
+  checkinId    String?
+
+  @@unique([plataforma, checkinExternoId])
+  @@index([resolvidoEm, ocorridoEm])
 }
 
 // ───────────────────────── Loop de treino ─────────────────────────
