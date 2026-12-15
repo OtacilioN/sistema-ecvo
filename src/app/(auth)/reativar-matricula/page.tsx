@@ -69,7 +69,7 @@ export default async function Page() {
             href={ROTA_PARTICIPACAO_CHAMADA_FOTO}
             className="inline-block text-sm text-primary hover:underline"
           >
-            Gerenciar autorização da chamada por foto
+            Gerenciar referência do piloto anterior
           </Link>
         )}
         <form action={sair}>

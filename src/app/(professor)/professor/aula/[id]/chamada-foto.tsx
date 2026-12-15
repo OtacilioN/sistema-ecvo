@@ -1,41 +1,63 @@
 "use client"
 
-import { Camera, ImageUp, LoaderCircle, Plus, ScanFace, Search, TriangleAlert } from "lucide-react"
-import { type FormEvent, useEffect, useRef, useState } from "react"
+import { LoaderCircle, Plus, ScanFace, Search, TriangleAlert } from "lucide-react"
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react"
 import {
-  acaoAnalisarChamadaFoto,
   acaoBuscarAlunoChamadaFoto,
+  acaoConsultarChamadaFoto,
+  acaoListarCandidatosReferenciaChamadaFoto,
   acaoRegistrarChamadaFoto,
 } from "@/app/actions/chamada-foto"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import type {
-  AlunoChamadaFoto,
-  ResultadoChamadaFoto,
-  SugestaoChamadaFoto,
+import {
+  type AlunoChamadaFoto,
+  MAX_PESSOAS_CHAMADA_FOTO,
+  type ResultadoChamadaFoto,
+  type SugestaoChamadaFoto,
 } from "@/lib/chamada-foto"
-import { MAX_PESSOAS_CHAMADA_FOTO } from "@/lib/chamada-foto"
-import { criarUrlFoto, type RostoChamadaFoto } from "@/lib/chamada-foto-navegador"
+import { suggestPhotoMatches } from "@/lib/chamada-foto-correspondencias"
+import type { PhotoFace } from "@/lib/chamada-foto-navegador"
+import {
+  ControlesReferenciaChamadaFoto,
+  SeletorFotoChamada,
+} from "./controles-referencia-chamada-foto"
 
 type PessoaNaFoto = {
   id: number
-  caixa?: RostoChamadaFoto["caixa"]
+  caixa?: PhotoFace["box"]
   aluno?: AlunoChamadaFoto
-  sugestao?: SugestaoChamadaFoto
+  situacao?: SugestaoChamadaFoto
+  identificadoPorFoto?: boolean
+  selecionada?: boolean
   resultado?: ResultadoChamadaFoto
   semMatricula?: boolean
+}
+
+type Operacao = "referencia" | "analisar" | "consultar" | "registrar"
+type Aviso = { texto: string; erro?: boolean }
+
+const MENSAGEM_OPERACAO: Record<Operacao, string> = {
+  referencia: "Analisando a foto individual neste navegador…",
+  analisar: "Analisando a foto da turma neste navegador…",
+  consultar: "Consultando a situação do aluno…",
+  registrar: "Verificando e registrando os check-ins…",
 }
 
 function concluida(pessoa: PessoaNaFoto) {
   return pessoa.resultado?.status === "REGISTRADO" || pessoa.resultado?.status === "JA_REGISTRADO"
 }
 
+function inadimplente(pessoa: PessoaNaFoto) {
+  return Boolean(pessoa.resultado ? pessoa.resultado.inadimplente : pessoa.situacao?.inadimplente)
+}
+
 function rotuloStatus(pessoa: PessoaNaFoto) {
   switch (pessoa.resultado?.status) {
     case "REGISTRADO":
-      return "Check-in feito pela foto"
+      return "Check-in feito pela chamada por foto"
     case "JA_REGISTRADO":
       return "Já tinha check-in"
     case "INADIMPLENTE":
@@ -45,123 +67,298 @@ function rotuloStatus(pessoa: PessoaNaFoto) {
     case "BLOQUEADO":
       return "Check-in não realizado"
   }
-  if (pessoa.sugestao?.jaTinhaCheckin) return "Já tinha check-in"
+  if (pessoa.situacao?.jaTinhaCheckin) return "Já tinha check-in"
+  if (inadimplente(pessoa)) return "Sem check-in por inadimplência"
   if (pessoa.semMatricula) return "Sem matrícula"
-  if (pessoa.aluno) return pessoa.sugestao ? "Identificação sugerida" : "Identificação manual"
+  if (pessoa.aluno)
+    return pessoa.identificadoPorFoto ? "Identificação sugerida" : "Identificação manual"
   return "Não identificado"
 }
 
 export function ChamadaFoto({ aulaId }: { aulaId: string }) {
-  const camera = useRef<HTMLInputElement>(null)
-  const galeria = useRef<HTMLInputElement>(null)
+  return <ChamadaFotoPainel key={aulaId} aulaId={aulaId} />
+}
+
+function ChamadaFotoPainel({ aulaId }: { aulaId: string }) {
+  const painelId = useId()
   const [aberta, setAberta] = useState(false)
-  const [foto, setFoto] = useState<string>()
+  const [foto, setFoto] = useState<{ arquivo: File; url: string }>()
   const [pessoas, setPessoas] = useState<PessoaNaFoto[]>([])
   const [identificando, setIdentificando] = useState<number>()
-  const [operacao, setOperacao] = useState<"analisar" | "registrar">()
+  const [operacao, setOperacao] = useState<Operacao>()
+  const emAndamento = useRef<AbortController | null>(null)
   const [analisada, setAnalisada] = useState(false)
-  const [erro, setErro] = useState<string>()
+  const [aviso, setAviso] = useState<Aviso>()
+  const [candidatos, setCandidatos] = useState<AlunoChamadaFoto[]>()
+  const [erroCandidatos, setErroCandidatos] = useState<string>()
+  const consultaCandidatos = useRef<AbortController | null>(null)
+  const [referencias, setReferencias] = useState<ReadonlyMap<string, Float32Array>>(() => new Map())
+  const [alunoReferencia, setAlunoReferencia] = useState("")
+  const [autorizouReferencia, setAutorizouReferencia] = useState(false)
+  const [autorizouTurma, setAutorizouTurma] = useState(false)
+  const ocupado = Boolean(operacao)
+  const fotoUrl = foto?.url
+
+  async function carregarCandidatos() {
+    consultaCandidatos.current?.abort()
+    const controle = new AbortController()
+    consultaCandidatos.current = controle
+    setErroCandidatos(undefined)
+    try {
+      const resposta = await acaoListarCandidatosReferenciaChamadaFoto(aulaId)
+      if (controle.signal.aborted) return
+      setCandidatos(resposta.alunos)
+      setErroCandidatos(resposta.erro)
+    } catch {
+      if (!controle.signal.aborted) {
+        setErroCandidatos("Não foi possível carregar os alunos da aula.")
+      }
+    }
+  }
 
   useEffect(
     () => () => {
-      if (foto) URL.revokeObjectURL(foto)
+      if (fotoUrl) URL.revokeObjectURL(fotoUrl)
     },
-    [foto],
+    [fotoUrl],
   )
 
-  function carregarFoto(arquivo: File | undefined) {
-    if (!arquivo) return
-    try {
-      setFoto(criarUrlFoto(arquivo))
-      setPessoas([])
-      setIdentificando(undefined)
-      setAnalisada(false)
-      setErro(undefined)
-    } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível abrir a foto.")
+  const limparRelatorio = useCallback(() => {
+    setPessoas([])
+    setAnalisada(false)
+    setIdentificando(undefined)
+  }, [])
+
+  const fecharPainel = useCallback(() => {
+    consultaCandidatos.current?.abort()
+    emAndamento.current?.abort()
+    emAndamento.current = null
+    setOperacao(undefined)
+    setAberta(false)
+    setFoto(undefined)
+    limparRelatorio()
+    setAviso(undefined)
+    setCandidatos(undefined)
+    setErroCandidatos(undefined)
+    setReferencias(new Map())
+    setAlunoReferencia("")
+    setAutorizouReferencia(false)
+    setAutorizouTurma(false)
+  }, [limparRelatorio])
+
+  useEffect(() => {
+    window.addEventListener("pagehide", fecharPainel)
+    return () => {
+      window.removeEventListener("pagehide", fecharPainel)
+      consultaCandidatos.current?.abort()
+      emAndamento.current?.abort()
     }
+  }, [fecharPainel])
+
+  function iniciar(tipo: Operacao) {
+    if (emAndamento.current) return null
+    const controle = new AbortController()
+    emAndamento.current = controle
+    setAviso(undefined)
+    setOperacao(tipo)
+    return controle
   }
 
-  async function analisar() {
-    if (!foto || operacao || pessoas.length) return
-    setErro(undefined)
-    setOperacao("analisar")
-    try {
-      const { analisarRostos } = await import("@/lib/chamada-foto-navegador")
-      const rostos = await analisarRostos(foto)
-      const linhas = rostos.map((rosto, indice) => ({ id: indice + 1, caixa: rosto.caixa }))
-      setPessoas(linhas)
-      if (rostos.length === 0) {
-        setErro("Nenhum rosto encontrado. Tente outra foto ou adicione as pessoas pela lista.")
-        return
-      }
-      if (rostos.every((rosto) => !rosto.vetor)) return
-      const resposta = await acaoAnalisarChamadaFoto({
-        aulaId,
-        vetores: rostos.map((rosto) => rosto.vetor),
-      })
-      if (!resposta.sugestoes) {
-        setErro(resposta.erro)
-        return
-      }
-      const { sugestoes } = resposta
-      setPessoas(
-        linhas.map((linha, indice) => {
-          const sugestao = sugestoes[indice]
-          return sugestao ? { ...linha, aluno: sugestao, sugestao } : linha
-        }),
-      )
-    } catch (falha) {
-      setErro(
-        falha instanceof Error && falha.message.startsWith("Não foi possível abrir")
-          ? falha.message
-          : "A análise da foto falhou. Você pode identificar as pessoas pela lista ou tentar outra foto.",
-      )
-    } finally {
-      setAnalisada(true)
-      setOperacao(undefined)
-    }
+  function finalizar(controle: AbortController) {
+    if (emAndamento.current !== controle) return
+    emAndamento.current = null
+    setOperacao(undefined)
   }
 
-  function atualizarPessoa(id: number, aluno?: AlunoChamadaFoto, semMatricula = false) {
+  function carregarFoto(arquivo: File) {
+    if (emAndamento.current) return
+    setFoto({ arquivo, url: URL.createObjectURL(arquivo) })
+    limparRelatorio()
+    setAutorizouTurma(false)
+    setAviso(undefined)
+  }
+
+  function descartarFoto() {
+    setFoto(undefined)
+    limparRelatorio()
+    setAutorizouTurma(false)
+    setAviso(undefined)
+  }
+
+  function limparSugestoesNaoConfirmadas() {
     setPessoas((atuais) =>
       atuais.map((pessoa) =>
-        pessoa.id === id ? { id, caixa: pessoa.caixa, aluno, semMatricula } : pessoa,
+        !pessoa.resultado && pessoa.identificadoPorFoto
+          ? { id: pessoa.id, caixa: pessoa.caixa }
+          : pessoa,
       ),
     )
     setIdentificando(undefined)
   }
 
+  async function salvarReferencia(arquivo: File) {
+    const aluno = candidatos?.find((item) => item.alunoId === alunoReferencia)
+    if (!aluno || !autorizouReferencia) return
+    const controle = iniciar("referencia")
+    if (!controle) return
+    setAutorizouReferencia(false)
+    try {
+      const { extractPhotoFaces } = await import("@/lib/chamada-foto-navegador")
+      const rostos = await extractPhotoFaces(arquivo)
+      if (controle.signal.aborted) return
+      if (rostos.length !== 1) {
+        setAviso({ texto: "Escolha uma foto nítida com apenas o rosto deste aluno.", erro: true })
+        return
+      }
+      setReferencias((atuais) => new Map(atuais).set(aluno.alunoId, rostos[0].embedding))
+      limparSugestoesNaoConfirmadas()
+      setAviso({ texto: `Referência de ${aluno.nome} adicionada neste navegador.` })
+    } catch (falha) {
+      if (!controle.signal.aborted) {
+        setAviso({
+          texto: falha instanceof Error ? falha.message : "Não foi possível ler a foto individual.",
+          erro: true,
+        })
+      }
+    } finally {
+      finalizar(controle)
+    }
+  }
+
+  function removerReferencia(id?: string) {
+    setReferencias((atuais) => {
+      const proximas = new Map(atuais)
+      if (id) proximas.delete(id)
+      else proximas.clear()
+      return proximas
+    })
+    limparSugestoesNaoConfirmadas()
+    setAutorizouReferencia(false)
+    setAviso({ texto: id ? "Referência removida." : "Referências removidas do navegador." })
+  }
+
+  async function analisar() {
+    if (!foto || !autorizouTurma || !referencias.size) return
+    const controle = iniciar("analisar")
+    if (!controle) return
+    limparRelatorio()
+    setAutorizouTurma(false)
+    try {
+      const { extractPhotoFaces } = await import("@/lib/chamada-foto-navegador")
+      const rostos = await extractPhotoFaces(foto.arquivo)
+      if (controle.signal.aborted) return
+      const linhas = rostos.map((rosto, indice) => ({ id: indice + 1, caixa: rosto.box }))
+      setPessoas(linhas)
+      if (rostos.length === 0) {
+        setAviso({
+          texto: "Nenhum rosto encontrado. Adicione as pessoas pela lista ou tente outra foto.",
+          erro: true,
+        })
+        return
+      }
+      const correspondencias = suggestPhotoMatches(rostos, referencias)
+      if (!correspondencias.length) {
+        setAviso({ texto: "Nenhuma correspondência segura. Identifique as pessoas pela lista." })
+        return
+      }
+      const resposta = await acaoConsultarChamadaFoto({
+        aulaId,
+        alunoIds: correspondencias.map(({ memberId }) => memberId),
+      })
+      if (controle.signal.aborted) return
+      if (!resposta.sugestoes) {
+        setAviso({
+          texto: resposta.erro ?? "Não foi possível consultar os alunos sugeridos.",
+          erro: true,
+        })
+        return
+      }
+      const porAluno = new Map(resposta.sugestoes.map((aluno) => [aluno.alunoId, aluno]))
+      const porRosto = new Map(
+        correspondencias.map(({ faceIndex, memberId }) => [faceIndex, porAluno.get(memberId)]),
+      )
+      setPessoas(
+        linhas.map((linha, indice) => {
+          const situacao = porRosto.get(indice)
+          return situacao
+            ? { ...linha, aluno: situacao, situacao, identificadoPorFoto: true }
+            : linha
+        }),
+      )
+    } catch (falha) {
+      if (!controle.signal.aborted) {
+        setAviso({
+          texto: `${falha instanceof Error ? falha.message : "A análise da foto falhou."} Identifique as pessoas pela lista ou tente outra foto.`,
+          erro: true,
+        })
+      }
+    } finally {
+      if (!controle.signal.aborted) setAnalisada(true)
+      finalizar(controle)
+    }
+  }
+
+  function atualizarPessoa(id: number, campos: Omit<PessoaNaFoto, "id" | "caixa"> = {}) {
+    setPessoas((atuais) =>
+      atuais.map((pessoa) => (pessoa.id === id ? { id, caixa: pessoa.caixa, ...campos } : pessoa)),
+    )
+    setIdentificando(undefined)
+  }
+
+  async function identificarPelaLista(id: number, aluno: AlunoChamadaFoto) {
+    const controle = iniciar("consultar")
+    if (!controle) return
+    atualizarPessoa(id, { aluno, selecionada: true })
+    try {
+      const resposta = await acaoConsultarChamadaFoto({ aulaId, alunoIds: [aluno.alunoId] })
+      if (controle.signal.aborted) return
+      const situacao = resposta.sugestoes?.[0]
+      if (situacao) atualizarPessoa(id, { aluno, situacao, selecionada: true })
+      else if (resposta.erro) setAviso({ texto: resposta.erro, erro: true })
+    } catch {
+      if (!controle.signal.aborted) {
+        setAviso({ texto: "A situação do aluno será verificada ao confirmar a chamada." })
+      }
+    } finally {
+      finalizar(controle)
+    }
+  }
+
   const pendentes = pessoas.flatMap((pessoa) =>
-    pessoa.aluno && !concluida(pessoa)
-      ? [{ alunoId: pessoa.aluno.alunoId, referenciaId: pessoa.sugestao?.referenciaId }]
+    pessoa.aluno && pessoa.selecionada && !concluida(pessoa)
+      ? [{ alunoId: pessoa.aluno.alunoId, identificadoPorFoto: pessoa.identificadoPorFoto }]
       : [],
   )
 
   async function confirmar() {
-    if (operacao || !pendentes.length) return
-    setErro(undefined)
+    if (!pendentes.length) return
+    const controle = iniciar("registrar")
+    if (!controle) return
     setIdentificando(undefined)
-    setOperacao("registrar")
     try {
       const resposta = await acaoRegistrarChamadaFoto({ aulaId, selecoes: pendentes })
+      if (controle.signal.aborted) return
       if (!resposta.resultados) {
-        setErro(resposta.erro)
+        setAviso({ texto: resposta.erro ?? "Não foi possível concluir a chamada.", erro: true })
         return
       }
       const porAluno = new Map(resposta.resultados.map((item) => [item.alunoId, item]))
       setPessoas((atuais) =>
         atuais.map((pessoa) => {
           const resultado = pessoa.aluno && porAluno.get(pessoa.aluno.alunoId)
-          return resultado ? { ...pessoa, resultado } : pessoa
+          return resultado ? { ...pessoa, resultado, selecionada: false } : pessoa
         }),
       )
     } catch {
-      setErro(
-        "Não foi possível carregar o resultado. Confirme novamente para consultar os check-ins registrados.",
-      )
+      if (!controle.signal.aborted) {
+        setAviso({
+          texto:
+            "Não foi possível carregar o resultado. Confirme novamente para consultar os check-ins registrados.",
+          erro: true,
+        })
+      }
     } finally {
-      setOperacao(undefined)
+      finalizar(controle)
     }
   }
 
@@ -169,13 +366,13 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
   const jaRegistrados = pessoas.filter((pessoa) =>
     pessoa.resultado
       ? pessoa.resultado.status === "JA_REGISTRADO"
-      : pessoa.sugestao?.jaTinhaCheckin,
+      : pessoa.situacao?.jaTinhaCheckin,
   ).length
-  const inadimplentes = pessoas.filter((pessoa) =>
-    pessoa.resultado ? pessoa.resultado.inadimplente : pessoa.sugestao?.inadimplente,
-  )
+  const inadimplentes = pessoas.filter(inadimplente)
   const semIdentificacao = pessoas.filter((pessoa) => !pessoa.aluno && !pessoa.semMatricula).length
-  const fotoAtiva = Boolean(foto && (analisada || pessoas.length))
+  const semMatricula = pessoas.filter(
+    (pessoa) => pessoa.semMatricula || pessoa.resultado?.status === "SEM_MATRICULA",
+  ).length
 
   return (
     <Card>
@@ -190,75 +387,113 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
           variant="outline"
           size="sm"
           aria-expanded={aberta}
-          disabled={Boolean(operacao)}
+          aria-controls={aberta ? painelId : undefined}
+          disabled={operacao === "registrar"}
           onClick={() => {
-            if (aberta) {
-              setFoto(undefined)
-              setPessoas([])
-              setAnalisada(false)
-              setErro(undefined)
-              setIdentificando(undefined)
+            if (aberta) fecharPainel()
+            else {
+              setAberta(true)
+              void carregarCandidatos()
             }
-            setAberta(!aberta)
           }}
         >
           {aberta ? "Encerrar chamada por foto" : "Abrir chamada por foto"}
         </Button>
       </CardHeader>
       {aberta && (
-        <CardContent className="space-y-4">
+        <CardContent id={painelId} className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Fotografe apenas adultos que autorizaram participar. Revise os nomes antes de confirmar
-            a chamada.
+            A análise acontece no navegador. Tire uma foto da turma ou escolha um arquivo e confira
+            as sugestões antes de confirmar os check-ins.
           </p>
-          <fieldset disabled={Boolean(operacao)} className="flex flex-wrap gap-2">
-            <input
-              ref={camera}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              hidden
-              aria-label="Foto da câmera"
-              onChange={(evento) => {
-                carregarFoto(evento.target.files?.[0])
-                evento.target.value = ""
+          <div className="grid gap-3 lg:grid-cols-2">
+            <ControlesReferenciaChamadaFoto
+              candidatos={candidatos}
+              referencias={referencias}
+              carregando={!candidatos && !erroCandidatos}
+              erro={erroCandidatos}
+              ocupado={ocupado}
+              alunoId={alunoReferencia}
+              autorizou={autorizouReferencia}
+              selecionarAluno={(id) => {
+                setAlunoReferencia(id)
+                setAutorizouReferencia(false)
               }}
+              autorizar={setAutorizouReferencia}
+              salvar={salvarReferencia}
+              remover={removerReferencia}
+              tentarNovamente={carregarCandidatos}
             />
-            <input
-              ref={galeria}
-              type="file"
-              accept="image/*"
-              hidden
-              aria-label="Arquivo de foto"
-              onChange={(evento) => {
-                carregarFoto(evento.target.files?.[0])
-                evento.target.value = ""
-              }}
-            />
-            <Button type="button" variant="outline" onClick={() => camera.current?.click()}>
-              <Camera aria-hidden /> Tirar foto
-            </Button>
-            <Button type="button" variant="outline" onClick={() => galeria.current?.click()}>
-              <ImageUp aria-hidden /> Escolher foto
-            </Button>
-            {foto && !fotoAtiva && (
-              <Button type="button" onClick={analisar}>
-                <ScanFace aria-hidden /> Analisar foto
-              </Button>
-            )}
-          </fieldset>
-
+            <fieldset disabled={ocupado} className="min-w-0 space-y-3 rounded-md border p-3">
+              <legend className="px-1 text-sm font-semibold">Foto da turma</legend>
+              <SeletorFotoChamada
+                contexto="turma"
+                desabilitado={ocupado}
+                selecionar={carregarFoto}
+              />
+              {foto && (
+                <>
+                  {!analisada && (
+                    <label className="flex items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 size-4 shrink-0 accent-primary"
+                        checked={autorizouTurma}
+                        disabled={referencias.size === 0}
+                        onChange={(evento) => setAutorizouTurma(evento.target.checked)}
+                      />
+                      Todas as pessoas nesta foto são adultas e autorizaram o uso para esta chamada.
+                    </label>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {!analisada && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={!autorizouTurma || !referencias.size}
+                          onClick={analisar}
+                        >
+                          <ScanFace aria-hidden /> Analisar foto
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setAnalisada(true)
+                            setAutorizouTurma(false)
+                          }}
+                        >
+                          <Search aria-hidden /> Identificar pela lista
+                        </Button>
+                      </>
+                    )}
+                    <Button type="button" size="sm" variant="ghost" onClick={descartarFoto}>
+                      Descartar foto
+                    </Button>
+                  </div>
+                  {!analisada && referencias.size === 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      Adicione pelo menos uma referência para analisar automaticamente.
+                    </p>
+                  )}
+                </>
+              )}
+            </fieldset>
+          </div>
           {operacao && (
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
               <LoaderCircle className="size-4 animate-spin" aria-hidden />
-              {operacao === "analisar"
-                ? "Analisando os rostos da foto…"
-                : "Verificando e registrando os check-ins…"}
+              {MENSAGEM_OPERACAO[operacao]}
             </p>
           )}
-          {erro && (
-            <p role="alert" className="text-sm text-destructive">
-              {erro}
+          {aviso && (
+            <p
+              role={aviso.erro ? "alert" : "status"}
+              className={aviso.erro ? "text-sm text-destructive" : "text-sm text-muted-foreground"}
+            >
+              {aviso.texto}
             </p>
           )}
 
@@ -269,7 +504,7 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
                   {/* A imagem selecionada só existe no navegador. */}
                   {/* biome-ignore lint/performance/noImgElement: URL local da câmera ou da galeria. */}
                   <img
-                    src={foto}
+                    src={foto.url}
                     alt="Foto da turma para identificação"
                     className="block h-auto w-full"
                   />
@@ -284,8 +519,8 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
                           style={{
                             left: `${pessoa.caixa.x * 100}%`,
                             top: `${pessoa.caixa.y * 100}%`,
-                            width: `${pessoa.caixa.largura * 100}%`,
-                            height: `${pessoa.caixa.altura * 100}%`,
+                            width: `${pessoa.caixa.width * 100}%`,
+                            height: `${pessoa.caixa.height * 100}%`,
                           }}
                         >
                           <span className="absolute -top-2 left-0 rounded bg-black px-1 text-xs tabular-nums">
@@ -299,11 +534,20 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
 
               {analisada && (
                 <div className="min-w-0 space-y-3">
-                  <h3 className="font-semibold">Relatório da foto</h3>
+                  <div className="space-y-1">
+                    <h3 className="font-semibold">Relatório da foto</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Marque os nomes que você conferiu na foto. Identifique as demais pessoas pela
+                      lista.
+                    </p>
+                  </div>
                   <div role="status" className="flex flex-wrap gap-2 text-xs">
                     <Badge variant="success">{registrados} pela foto</Badge>
                     <Badge variant="secondary">{jaRegistrados} já registrados</Badge>
                     <Badge variant="outline">{semIdentificacao} sem identificação</Badge>
+                    {semMatricula > 0 && (
+                      <Badge variant="outline">{semMatricula} sem matrícula</Badge>
+                    )}
                   </div>
                   {inadimplentes.length > 0 && (
                     <div
@@ -336,12 +580,28 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
                             </div>
                             <p className="text-xs text-muted-foreground">{rotuloStatus(pessoa)}</p>
                           </div>
-                          {(pessoa.resultado
-                            ? pessoa.resultado.inadimplente
-                            : pessoa.sugestao?.inadimplente) && (
-                            <Badge variant="warning">Inadimplente</Badge>
-                          )}
+                          {inadimplente(pessoa) && <Badge variant="warning">Inadimplente</Badge>}
                         </div>
+                        {pessoa.aluno && !concluida(pessoa) && (
+                          <label className="flex items-start gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 size-4 shrink-0 accent-primary"
+                              aria-label={`Conferir ${pessoa.aluno.nome}`}
+                              checked={Boolean(pessoa.selecionada)}
+                              disabled={ocupado}
+                              onChange={(evento) => {
+                                const selecionada = evento.target.checked
+                                setPessoas((atuais) =>
+                                  atuais.map((item) =>
+                                    item.id === pessoa.id ? { ...item, selecionada } : item,
+                                  ),
+                                )
+                              }}
+                            />
+                            Identificação conferida
+                          </label>
+                        )}
                         {pessoa.resultado?.motivo && (
                           <p className="text-sm text-muted-foreground">{pessoa.resultado.motivo}</p>
                         )}
@@ -352,7 +612,7 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
                               type="button"
                               size="sm"
                               variant="ghost"
-                              disabled={Boolean(operacao)}
+                              disabled={ocupado}
                               onClick={() => setIdentificando(pessoa.id)}
                             >
                               <Search aria-hidden />{" "}
@@ -363,8 +623,8 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                disabled={Boolean(operacao)}
-                                onClick={() => atualizarPessoa(pessoa.id, undefined, true)}
+                                disabled={ocupado}
+                                onClick={() => atualizarPessoa(pessoa.id, { semMatricula: true })}
                               >
                                 Marcar sem matrícula
                               </Button>
@@ -374,7 +634,7 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                disabled={Boolean(operacao)}
+                                disabled={ocupado}
                                 onClick={() => atualizarPessoa(pessoa.id)}
                               >
                                 Limpar
@@ -392,7 +652,7 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
                                   .map((item) => item.aluno?.alunoId),
                               )
                             }
-                            selecionar={(aluno) => atualizarPessoa(pessoa.id, aluno)}
+                            selecionar={(aluno) => void identificarPelaLista(pessoa.id, aluno)}
                             fechar={() => setIdentificando(undefined)}
                           />
                         )}
@@ -403,7 +663,7 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
                     <Button
                       type="button"
                       variant="outline"
-                      disabled={Boolean(operacao) || pessoas.length >= MAX_PESSOAS_CHAMADA_FOTO}
+                      disabled={ocupado || pessoas.length >= MAX_PESSOAS_CHAMADA_FOTO}
                       onClick={() => {
                         const id = pessoas.length + 1
                         setPessoas([...pessoas, { id }])
@@ -414,10 +674,12 @@ export function ChamadaFoto({ aulaId }: { aulaId: string }) {
                     </Button>
                     <Button
                       type="button"
-                      disabled={Boolean(operacao) || pendentes.length === 0}
+                      disabled={ocupado || pendentes.length === 0}
                       onClick={confirmar}
                     >
-                      Confirmar chamada
+                      {pendentes.length
+                        ? `Confirmar chamada (${pendentes.length})`
+                        : "Confirmar chamada"}
                     </Button>
                   </div>
                 </div>

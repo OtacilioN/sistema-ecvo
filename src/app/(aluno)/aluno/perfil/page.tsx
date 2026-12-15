@@ -20,10 +20,6 @@ import { obterHistoricoObservacoesTecnicas } from "@/lib/services/aluno.service"
 import { mensalistaAdimplente, statusMensalidadeEfetivo } from "@/lib/services/financeiro.service"
 import { resumoHoras } from "@/lib/services/horas.service"
 import {
-  adultoChamadaFoto,
-  chamadaFotoHabilitada,
-} from "@/lib/services/referencia-chamada-foto.service"
-import {
   formatarData,
   formatarDataCivil,
   formatarDataHora,
@@ -122,7 +118,6 @@ export default async function Page({
             email: true,
             fotoUrl: true,
             ativo: true,
-            dataNascimento: true,
           },
         },
         referenciaChamadaFoto: { select: { id: true } },
@@ -350,14 +345,12 @@ export default async function Page({
                 fotoUrl: fotoPerfilUrl,
               }}
             />
-            {(aluno.referenciaChamadaFoto ||
-              (chamadaFotoHabilitada() &&
-                adultoChamadaFoto(aluno.dataNascimento ?? aluno.usuario.dataNascimento))) && (
+            {aluno.referenciaChamadaFoto && (
               <Link
                 href={ROTA_PARTICIPACAO_CHAMADA_FOTO}
                 className="inline-block text-sm text-primary hover:underline"
               >
-                Participação na chamada por foto
+                Gerenciar referência do piloto anterior
               </Link>
             )}
           </CardContent>

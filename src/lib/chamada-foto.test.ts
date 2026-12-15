@@ -1,32 +1,39 @@
 import { describe, expect, it } from "vitest"
-import { DIMENSAO_VETOR_FACIAL, encontrarCorrespondenciasFaciais } from "@/lib/chamada-foto"
+import { suggestPhotoMatches } from "@/lib/chamada-foto-correspondencias"
 
-function vetor(...valores: number[]) {
-  return [...valores, ...Array<number>(DIMENSAO_VETOR_FACIAL - valores.length).fill(0)]
+function face(first: number, second: number, third = 0) {
+  const embedding = new Float32Array(128)
+  embedding.set([first, second, third])
+  return { embedding }
 }
 
 describe("correspondências da chamada por foto", () => {
-  const alice = { alunoId: "alice", vetor: vetor(0.7, 0.3) }
-  const bruno = { alunoId: "bruno", vetor: vetor(0.3, 0.7) }
+  const ana = face(1, 0)
+  const beto = face(0, 1)
+  const references = new Map([
+    ["ana", ana.embedding],
+    ["beto", beto.embedding],
+  ])
 
-  it("sugere cada aluno apenas para um rosto e preserva a posição dos não reconhecidos", () => {
-    expect(
-      encontrarCorrespondenciasFaciais(
-        [vetor(0.68, 0.31), null, vetor(0.31, 0.69)],
-        [alice, bruno],
-      ),
-    ).toEqual([alice, null, bruno])
+  it("sugere correspondências distintas e mantém rostos desconhecidos sem identificação", () => {
+    expect(suggestPhotoMatches([beto, face(0, 0, 1), ana], references)).toEqual([
+      { faceIndex: 0, memberId: "beto" },
+      { faceIndex: 2, memberId: "ana" },
+    ])
   })
 
-  it("rejeita rosto distante e rosto com candidatos próximos entre si", () => {
-    expect(
-      encontrarCorrespondenciasFaciais([vetor(-0.5, -0.5), vetor(0.5, 0.49)], [alice, bruno]),
-    ).toEqual([null, null])
+  it("rejeita candidatos próximos entre si mesmo com similaridade alta", () => {
+    expect(suggestPhotoMatches([face(Math.SQRT1_2, Math.SQRT1_2)], references)).toEqual([])
   })
 
-  it("deixa os dois rostos para revisão quando disputam a mesma identificação", () => {
-    expect(
-      encontrarCorrespondenciasFaciais([vetor(0.7, 0.31), vetor(0.71, 0.29)], [alice, bruno]),
-    ).toEqual([null, null])
+  it("deixa um aluno sem sugestão quando mais de um rosto pode ser dele", () => {
+    const ambiguous = face(0.73, Math.sqrt(1 - 0.73 ** 2))
+    expect(suggestPhotoMatches([ana, ambiguous, beto], references)).toEqual([
+      { faceIndex: 2, memberId: "beto" },
+    ])
+  })
+
+  it("exige similaridade mínima mesmo com uma única referência cadastrada", () => {
+    expect(suggestPhotoMatches([beto], new Map([["ana", ana.embedding]]))).toEqual([])
   })
 })

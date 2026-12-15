@@ -1,23 +1,16 @@
 import "server-only"
 import { type Papel, Prisma } from "@prisma/client"
 import { alunoSemMatriculaAtiva } from "@/lib/alunos/status"
-import {
-  type AlunoChamadaFoto,
-  encontrarCorrespondenciasFaciais,
-  MODELO_CHAMADA_FOTO,
-  type ResultadoChamadaFoto,
-  type SelecaoChamadaFoto,
-  type SugestaoChamadaFoto,
-  VERSAO_CONSENTIMENTO_CHAMADA_FOTO,
+import type {
+  AlunoChamadaFoto,
+  ResultadoChamadaFoto,
+  SelecaoChamadaFoto,
+  SugestaoChamadaFoto,
 } from "@/lib/chamada-foto"
 import { podeRealizarCheckinNaJanela } from "@/lib/checkin-horario"
 import { db } from "@/lib/db"
 import { filtroMensalidadeVencida, realizarCheckin } from "@/lib/services/checkin.service"
-import {
-  abrirReferenciaChamadaFoto,
-  adultoChamadaFoto,
-  chamadaFotoHabilitada,
-} from "@/lib/services/referencia-chamada-foto.service"
+import { menorDeIdade } from "@/lib/termo-responsabilidade"
 
 type Autor = { id: string; papel: Papel; professor: { id: string } | null }
 
@@ -33,6 +26,10 @@ type AulaChamadaFoto = {
     modalidadeId: string
     modalidade: { ativa: boolean }
   }
+}
+
+function chamadaFotoHabilitada() {
+  return process.env.NEXT_PUBLIC_PHOTO_ATTENDANCE_ENABLED === "1"
 }
 
 export function aulaDisponivelChamadaFoto(aula: AulaChamadaFoto, autor: Autor, agora = new Date()) {
@@ -80,9 +77,20 @@ async function obterAula(
   return aula && aulaDisponivelChamadaFoto(aula, autor, agora) ? aula : null
 }
 
-const versaoReferencia = {
-  modelo: MODELO_CHAMADA_FOTO,
-  versaoConsentimento: VERSAO_CONSENTIMENTO_CHAMADA_FOTO,
+function alunosDaModalidade(aula: AulaChamadaFoto) {
+  return {
+    status: { not: "CANCELADO" },
+    usuario: { ativo: true },
+    modalidades: { some: { id: aula.turma.modalidadeId } },
+  } satisfies Prisma.AlunoWhereInput
+}
+
+function alunoAdulto(aluno: {
+  dataNascimento: Date | null
+  usuario: { dataNascimento: Date | null }
+}) {
+  const nascimento = aluno.dataNascimento ?? aluno.usuario.dataNascimento
+  return Boolean(nascimento && !menorDeIdade(nascimento))
 }
 
 function selecaoAluno(aula: AulaChamadaFoto) {
@@ -90,7 +98,7 @@ function selecaoAluno(aula: AulaChamadaFoto) {
   return {
     status: true,
     dataNascimento: true,
-    usuario: { select: { ativo: true, dataNascimento: true } },
+    usuario: { select: { ativo: true, nome: true, dataNascimento: true } },
     modalidades: { where: { id: modalidadeId }, select: { id: true } },
     modalidadesPlano: {
       where: { modalidadeId, plataformaExterna: null },
@@ -98,7 +106,6 @@ function selecaoAluno(aula: AulaChamadaFoto) {
     },
     mensalidades: { where: filtroMensalidadeVencida(), take: 1, select: { id: true } },
     checkins: { where: { aulaId: aula.id }, select: { status: true } },
-    referenciaChamadaFoto: { select: { id: true, modelo: true, versaoConsentimento: true } },
   } satisfies Prisma.AlunoSelect
 }
 
@@ -112,66 +119,42 @@ function inadimplenteNaAula(aluno: AlunoDaFoto) {
   )
 }
 
-export async function analisarChamadaFoto(
-  aulaId: string,
-  autor: Autor,
-  vetores: (number[] | null)[],
-) {
+/** Candidatos para referência temporária, restritos à modalidade da aula. */
+export async function listarCandidatosReferenciaChamadaFoto(aulaId: string, autor: Autor) {
   const aula = await obterAula(aulaId, autor)
   if (!aula) return { erro: MENSAGEM_AULA_INDISPONIVEL }
 
-  const referencias = await db.referenciaChamadaFoto.findMany({
-    where: {
-      ...versaoReferencia,
-      aluno: {
-        status: { not: "CANCELADO" },
-        usuario: { ativo: true },
-        modalidades: { some: { id: aula.turma.modalidadeId } },
-      },
-    },
+  const matriculados = await db.aluno.findMany({
+    where: alunosDaModalidade(aula),
+    orderBy: [{ usuario: { nome: "asc" } }, { id: "asc" }],
     select: {
       id: true,
-      alunoId: true,
-      vetorCifrado: true,
-      aluno: {
-        select: { dataNascimento: true, usuario: { select: { nome: true, dataNascimento: true } } },
-      },
+      dataNascimento: true,
+      usuario: { select: { nome: true, dataNascimento: true } },
     },
   })
-  const candidatas = referencias.flatMap((referencia) => {
-    const { aluno } = referencia
-    if (!adultoChamadaFoto(aluno.dataNascimento ?? aluno.usuario.dataNascimento)) return []
-    const vetor = abrirReferenciaChamadaFoto(referencia)
-    return vetor
-      ? [
-          {
-            referenciaId: referencia.id,
-            alunoId: referencia.alunoId,
-            nome: aluno.usuario.nome,
-            vetor,
-          },
-        ]
-      : []
-  })
-  const correspondencias = encontrarCorrespondenciasFaciais(vetores, candidatas)
+  const alunos: AlunoChamadaFoto[] = matriculados.filter(alunoAdulto).map((aluno) => ({
+    alunoId: aluno.id,
+    nome: aluno.usuario.nome,
+  }))
+  return { alunos }
+}
+
+/** O navegador já fez as correspondências. Retorna somente os dados do relatório. */
+export async function consultarChamadaFoto(aulaId: string, autor: Autor, alunoIds: string[]) {
+  const aula = await obterAula(aulaId, autor)
+  if (!aula) return { erro: MENSAGEM_AULA_INDISPONIVEL }
+
   const alunos = await db.aluno.findMany({
-    where: { id: { in: correspondencias.flatMap((item) => (item ? [item.alunoId] : [])) } },
+    where: { ...alunosDaModalidade(aula), id: { in: alunoIds } },
     select: { id: true, ...selecaoAluno(aula) },
   })
-  const alunosPorId = new Map(alunos.map((aluno) => [aluno.id, aluno]))
-  const sugestoes = correspondencias.map((item): SugestaoChamadaFoto | null => {
-    if (!item) return null
-    const aluno = alunosPorId.get(item.alunoId)
-    if (!aluno || !referenciaAindaAutorizada(aluno, item.referenciaId) || !aluno.modalidades.length)
-      return null
-    return {
-      alunoId: item.alunoId,
-      nome: item.nome,
-      referenciaId: item.referenciaId,
-      jaTinhaCheckin: aluno.checkins[0]?.status === "VALIDO",
-      inadimplente: inadimplenteNaAula(aluno),
-    }
-  })
+  const sugestoes: SugestaoChamadaFoto[] = alunos.filter(alunoAdulto).map((aluno) => ({
+    alunoId: aluno.id,
+    nome: aluno.usuario.nome,
+    jaTinhaCheckin: aluno.checkins[0]?.status === "VALIDO",
+    inadimplente: inadimplenteNaAula(aluno),
+  }))
   return { sugestoes }
 }
 
@@ -193,39 +176,25 @@ export async function buscarAlunoChamadaFoto(aulaId: string, autor: Autor, busca
   return { alunos: resultados }
 }
 
-function referenciaAindaAutorizada(aluno: AlunoDaFoto, referenciaId: string) {
-  const referencia = aluno.referenciaChamadaFoto
-  return (
-    aluno.usuario.ativo &&
-    aluno.status !== "CANCELADO" &&
-    referencia?.id === referenciaId &&
-    referencia.modelo === versaoReferencia.modelo &&
-    referencia.versaoConsentimento === versaoReferencia.versaoConsentimento &&
-    adultoChamadaFoto(aluno.dataNascimento ?? aluno.usuario.dataNascimento)
-  )
-}
-
 async function registrarPessoa(
   tx: Prisma.TransactionClient,
   aulaId: string,
   autor: Autor,
   selecao: SelecaoChamadaFoto,
 ): Promise<ResultadoChamadaFoto> {
-  const { alunoId, referenciaId } = selecao
+  const { alunoId, identificadoPorFoto } = selecao
   const agora = new Date()
   const aula = await obterAula(aulaId, autor, agora, tx)
   if (!aula) return { alunoId, status: "BLOQUEADO", motivo: MENSAGEM_AULA_INDISPONIVEL }
-  if (referenciaId) {
-    await tx.$queryRaw`SELECT "id" FROM "Aluno" WHERE "id" = ${alunoId} FOR KEY SHARE`
-    await tx.$queryRaw`SELECT "id" FROM "ReferenciaChamadaFoto" WHERE "id" = ${referenciaId} FOR SHARE`
-  }
   const aluno = await tx.aluno.findUnique({ where: { id: alunoId }, select: selecaoAluno(aula) })
-  if (!aluno?.usuario.ativo) return { alunoId, status: "SEM_MATRICULA" }
-  if (referenciaId && !referenciaAindaAutorizada(aluno, referenciaId)) {
+  if (!aluno?.usuario.ativo || aluno.status === "CANCELADO") {
+    return { alunoId, status: "SEM_MATRICULA" }
+  }
+  if (identificadoPorFoto && !alunoAdulto(aluno)) {
     return {
       alunoId,
       status: "BLOQUEADO",
-      motivo: "A referência mudou. Identifique a pessoa pela lista.",
+      motivo: "A identificação por foto é reservada a adultos. Identifique a pessoa pela lista.",
     }
   }
   const inadimplente = inadimplenteNaAula(aluno)
@@ -253,7 +222,7 @@ async function registrarPessoa(
       lancadoPorId: autor.id,
       origem: "CHAMADA_FOTO",
       agora,
-      justificativa: referenciaId
+      justificativa: identificadoPorFoto
         ? "Chamada por foto com identificação revisada"
         : "Chamada por foto com identificação manual",
     },
