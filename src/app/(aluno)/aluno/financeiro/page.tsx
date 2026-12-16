@@ -5,6 +5,7 @@ import { AvisoCpfPendente } from "@/components/aviso-cpf-pendente"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { faturaPixComplementoDisponivel } from "@/lib/asaas/fatura"
 import { ROTA_COMPRA_AULA_AVULSA, situacaoConversaoAulaAvulsa } from "@/lib/aula-avulsa"
 import { exigirAluno } from "@/lib/auth/dal"
 import { db } from "@/lib/db"
@@ -115,6 +116,10 @@ export default async function Page() {
     : null
   const cobrancaComplemento = acessoAulaAvulsa?.solicitacao.cobrancasAsaas[0] ?? null
   const verificarComplementoAnterior = acessoAulaAvulsa?.verificarAnterior ?? false
+  const faturaComplemento =
+    situacaoConversao === "DISPONIVEL" && !verificarComplementoAnterior
+      ? faturaPixComplementoDisponivel(cobrancaComplemento, agora)
+      : null
   const pixComplementoDisponivel = Boolean(
     !verificarComplementoAnterior &&
       cobrancaComplemento &&
@@ -122,7 +127,7 @@ export default async function Page() {
   )
   const qrCodeComplementoDataUrl =
     pixComplementoDisponivel && cobrancaComplemento?.pixCopiaECola
-      ? await QRCode.toDataURL(cobrancaComplemento.pixCopiaECola, { margin: 1 })
+      ? await QRCode.toDataURL(cobrancaComplemento.pixCopiaECola, { margin: 1 }).catch(() => null)
       : null
   const contratoCriandoExpirado = Boolean(
     contratoPixAutomatico?.status === "CRIANDO" &&
@@ -422,7 +427,7 @@ export default async function Page() {
       )}
 
       {aluno.tipo === "AVULSO" && acessoAulaAvulsa && (
-        <Card>
+        <Card id="fechar-mensalidade">
           <CardHeader>
             <CardTitle>Fechar mensalidade</CardTitle>
           </CardHeader>
@@ -455,6 +460,7 @@ export default async function Page() {
               verificarAnterior={verificarComplementoAnterior}
               pixCopiaECola={pixComplementoDisponivel ? cobrancaComplemento?.pixCopiaECola : null}
               qrCodeDataUrl={qrCodeComplementoDataUrl}
+              faturaUrl={faturaComplemento}
               cobrancaPendente={Boolean(
                 cobrancaComplemento?.status === "PENDENTE" && situacaoConversao === "DISPONIVEL",
               )}

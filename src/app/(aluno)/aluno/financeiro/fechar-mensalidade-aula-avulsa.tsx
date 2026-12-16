@@ -1,6 +1,6 @@
 "use client"
 
-import { Check, Copy, QrCode, RefreshCw } from "lucide-react"
+import { Check, Copy, ExternalLink, QrCode, RefreshCw } from "lucide-react"
 import Image from "next/image"
 import { useActionState, useState } from "react"
 import {
@@ -17,6 +17,7 @@ export function FecharMensalidadeAulaAvulsa({
   verificarAnterior,
   pixCopiaECola,
   qrCodeDataUrl,
+  faturaUrl,
   cobrancaPendente,
   versaoPagamento,
 }: {
@@ -24,6 +25,7 @@ export function FecharMensalidadeAulaAvulsa({
   verificarAnterior?: boolean
   pixCopiaECola?: string | null
   qrCodeDataUrl?: string | null
+  faturaUrl?: string | null
   cobrancaPendente: boolean
   versaoPagamento: string
 }) {
@@ -47,7 +49,7 @@ export function FecharMensalidadeAulaAvulsa({
   }
 
   const erro = estadoGerar?.erro ?? estadoVerificar?.erro
-  if (!pixCopiaECola || !qrCodeDataUrl) {
+  if (!pixCopiaECola && !faturaUrl) {
     return (
       <div className="space-y-3">
         {erro && <p className="text-sm text-destructive">{erro}</p>}
@@ -70,29 +72,42 @@ export function FecharMensalidadeAulaAvulsa({
   }
 
   return (
-    <div className="grid gap-4 sm:grid-cols-[180px_1fr] sm:items-center">
-      <div className="mx-auto rounded-xl border border-border bg-white p-2">
-        <Image
-          src={qrCodeDataUrl}
-          alt="QR Code PIX do complemento da mensalidade"
-          width={164}
-          height={164}
-          unoptimized
-        />
-      </div>
-      <div className="min-w-0 space-y-3">
-        <div>
-          <p className="text-sm font-medium">PIX Copia e Cola</p>
-          <p className="mt-1 break-all rounded-md bg-muted p-3 font-mono text-xs">
-            {pixCopiaECola}
-          </p>
+    <div className={qrCodeDataUrl ? "grid gap-4 sm:grid-cols-[180px_1fr] sm:items-center" : ""}>
+      {qrCodeDataUrl && (
+        <div className="mx-auto rounded-xl border border-border bg-white p-2">
+          <Image
+            src={qrCodeDataUrl}
+            alt="QR Code PIX do complemento da mensalidade"
+            width={164}
+            height={164}
+            unoptimized
+          />
         </div>
+      )}
+      <div className="min-w-0 space-y-3">
+        {pixCopiaECola && (
+          <div>
+            <p className="text-sm font-medium">PIX Copia e Cola</p>
+            <p className="mt-1 break-all rounded-md bg-muted p-3 font-mono text-xs">
+              {pixCopiaECola}
+            </p>
+          </div>
+        )}
         {erro && <p className="text-sm text-destructive">{erro}</p>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={copiar}>
-            {copiado ? <Check className="size-4" /> : <Copy className="size-4" />}
-            {copiado ? "Copiado" : "Copiar código PIX"}
-          </Button>
+          {pixCopiaECola && (
+            <Button type="button" variant="outline" onClick={copiar}>
+              {copiado ? <Check className="size-4" /> : <Copy className="size-4" />}
+              {copiado ? "Copiado" : "Copiar código PIX"}
+            </Button>
+          )}
+          {faturaUrl && (
+            <Button asChild variant={pixCopiaECola ? "outline" : "default"}>
+              <a href={faturaUrl} target="_blank" rel="noopener noreferrer">
+                <ExternalLink className="size-4" /> Pagar Pix no Asaas
+              </a>
+            </Button>
+          )}
           <form action={acaoVerificar}>
             <BotaoEnviar variant="outline">
               <RefreshCw className="size-4" /> Já paguei, verificar

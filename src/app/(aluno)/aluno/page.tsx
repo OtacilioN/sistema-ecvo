@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { alunoContaOperacionalmente } from "@/lib/alunos/status"
-import { ROTA_COMPRA_AULA_AVULSA } from "@/lib/aula-avulsa"
+import { ROTA_COMPRA_AULA_AVULSA, situacaoConversaoAulaAvulsa } from "@/lib/aula-avulsa"
 import { exigirAluno } from "@/lib/auth/dal"
 import { db } from "@/lib/db"
 import { podeMarcarComparecimento } from "@/lib/services/comparecimento.service"
@@ -32,7 +32,11 @@ export default async function AlunoAgenda() {
         modalidadesPlano: { select: { modalidadeId: true, plataformaExterna: true } },
         acessosAulaAvulsa: {
           where: { status: { in: ["ATIVO", "USADO"] } },
-          select: { aulaId: true },
+          select: {
+            aulaId: true,
+            prazoConversao: true,
+            aula: { select: { inicio: true, cancelada: true } },
+          },
         },
       },
     }),
@@ -65,6 +69,12 @@ export default async function AlunoAgenda() {
         .map((modalidade) => modalidade.id) ?? [])
     : []
   const agora = new Date()
+  const podeUsarCredito = aluno?.acessosAulaAvulsa.some(
+    ({ aula, prazoConversao }) =>
+      !aula.cancelada &&
+      prazoConversao > agora &&
+      situacaoConversaoAulaAvulsa({ inicioAula: aula.inicio, agora }) === "DISPONIVEL",
+  )
   const janelaHoras = config?.janelaComparecimentoHoras ?? 24
 
   const aulas = await db.aula.findMany({
@@ -202,11 +212,18 @@ export default async function AlunoAgenda() {
       </div>
 
       {aluno?.status === "ATIVO" && acessoAvulsoControlado && !aluno.planoId && (
-        <Button asChild>
-          <Link href={ROTA_COMPRA_AULA_AVULSA}>
-            <CalendarPlus className="size-4" /> Comprar aula avulsa
-          </Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {podeUsarCredito && (
+            <Button asChild>
+              <Link href="/aluno/financeiro#fechar-mensalidade">Usar crédito de R$ 20,00</Link>
+            </Button>
+          )}
+          <Button asChild variant={podeUsarCredito ? "outline" : "default"}>
+            <Link href={ROTA_COMPRA_AULA_AVULSA}>
+              <CalendarPlus className="size-4" /> Comprar aula avulsa
+            </Link>
+          </Button>
+        </div>
       )}
 
       {aluno && <AvisoCpfPendente cpf={aluno.cpf} responsavel={aluno.responsavel} />}

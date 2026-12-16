@@ -1,5 +1,6 @@
 import { CheckCircle2, Clock3, QrCode, RefreshCw, ShieldCheck } from "lucide-react"
 import type { Metadata } from "next"
+import Link from "next/link"
 import { notFound, redirect } from "next/navigation"
 import QRCode from "qrcode"
 import {
@@ -9,6 +10,7 @@ import {
 import { AvisoBonusAdimplencia } from "@/components/aviso-bonus-adimplencia"
 import { Marca } from "@/components/marca"
 import { BotaoEnviar } from "@/components/ui/botao-enviar"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { versaoStatusPix } from "@/lib/financeiro/status-pix"
 import {
@@ -112,6 +114,11 @@ export default async function PagamentoMatriculaPage({
                     ? "O Asaas confirmou a primeira mensalidade. Sua matrícula aguarda análise da equipe antes da liberação do acesso."
                     : "O pagamento foi confirmado e a matrícula está sendo processada."}
               </p>
+              {aulaAvulsa && aprovada && (
+                <Button asChild variant="outline">
+                  <Link href="/aluno/financeiro#fechar-mensalidade">Acessar o Financeiro</Link>
+                </Button>
+              )}
             </div>
           ) : pixDisponivel && qrCodeDataUrl && cobranca?.pixCopiaECola ? (
             <div className="grid gap-5 sm:grid-cols-[210px_1fr] sm:items-center">

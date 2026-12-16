@@ -807,6 +807,7 @@ describe("sincronização e reemissão", () => {
       ...pagamentoRemoto(),
       id: "pay-complemento-reconciliado",
       value: 80,
+      dueDate: "2026-09-06",
       externalReference: "matricula:solicitacao-1:complemento:2",
       split: [
         {
@@ -838,6 +839,35 @@ describe("sincronização e reemissão", () => {
       where: { id: "split-local-1" },
       data: expect.objectContaining({ status: "PENDENTE", asaasSplitId: "split-remoto-1" }),
     })
+  })
+
+  it.each([
+    { invoiceUrl: "https://www.asaas.com/i/fatura-individual", ok: true },
+    { invoiceUrl: "https://outro.example/i/fatura-individual", ok: false },
+  ])("só preserva o Pix sem QR quando há fatura válida: $ok", async ({ invoiceUrl, ok }) => {
+    configurarComplemento()
+    mocks.criarCobrancaAsaas.mockResolvedValue({
+      ...pagamentoRemoto(),
+      id: "pay-complemento-1",
+      value: 80,
+      dueDate: "2026-09-06",
+      externalReference: "matricula:solicitacao-1:complemento:2",
+      invoiceUrl,
+    })
+    mocks.obterQrCodePixAsaas.mockRejectedValueOnce(new Error("Falha ao consultar QR"))
+
+    const resultado = await gerarCobrancaComplementoAulaAvulsaAsaas("aluno-1", {
+      agora: new Date("2026-09-01T12:00:00.000Z"),
+    })
+    expect(resultado.ok).toBe(ok)
+    if (resultado.ok)
+      expect(resultado.cobranca).toMatchObject({
+        status: "PENDENTE",
+        asaasPaymentId: "pay-complemento-1",
+        invoiceUrl,
+        pixCopiaECola: null,
+      })
+    expect(mocks.criarCobrancaAsaas).toHaveBeenCalledOnce()
   })
 
   it("retoma complemento sem reenviar split recusado quando a contingência falhou", async () => {
@@ -1856,11 +1886,50 @@ describe("conversão do complemento confirmado por consulta ao Asaas", () => {
     return {
       acesso,
       remota,
+      cobranca,
       atualizarCobrancaLocal: (data: Partial<typeof cobranca>) => {
         cobranca = { ...cobranca, ...data }
       },
     }
   }
+
+  it("concilia o complemento vencido automaticamente pela data real do recebimento", async () => {
+    const { cobranca, acesso } = prepararConsulta("VENCIDA")
+    const agora = new Date("2026-09-14T07:00:00.000Z")
+    mocks.db.cobrancaMatriculaAsaas.findMany.mockResolvedValue([cobranca])
+
+    await expect(reconciliarPagamentosAulasAvulsas(agora)).resolves.toEqual({
+      ok: true,
+      analisadas: 1,
+      recebidas: 1,
+      falhas: 0,
+    })
+    expect(acesso.status).toBe("CONVERTIDO")
+    expect(mocks.tx.mensalidade.update).toHaveBeenCalledWith({
+      where: { id: "mensalidade-1" },
+      data: expect.objectContaining({
+        status: "PAGA",
+        pagoEm: new Date("2026-09-11T20:05:00.000Z"),
+      }),
+    })
+    expect(mocks.criarCobrancaAsaas).not.toHaveBeenCalled()
+    expect(mocks.obterQrCodePixAsaas).not.toHaveBeenCalled()
+  })
+
+  it("não presume data de recebimento ao conciliar complemento", async () => {
+    const { cobranca, remota } = prepararConsulta()
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    mocks.db.cobrancaMatriculaAsaas.findMany.mockResolvedValue([cobranca])
+    mocks.obterCobrancaAsaas.mockResolvedValue({ ...remota, paymentDate: null })
+
+    await expect(reconciliarPagamentosAulasAvulsas()).resolves.toMatchObject({
+      ok: false,
+      recebidas: 0,
+      falhas: 1,
+    })
+    expect(mocks.obterOuCriarMensalidadeNaTransacao).not.toHaveBeenCalled()
+    log.mockRestore()
+  })
 
   it("não converte pagamento enquanto há isenção em andamento", async () => {
     prepararConsulta()
@@ -2202,7 +2271,29 @@ describe("reconciliação de Pix de aula avulsa", () => {
     })
   })
 
-  it("consulta só Pix avulso pendente e confirma sem emitir outro Pix", async () => {
+  it("eventos tardios da avulsa recebida preservam o complemento ativo", async () => {
+    mocks.tx.solicitacaoMatricula.findUnique.mockResolvedValue({ status: "APROVADA" })
+    const cobranca = {
+      ...avulsa,
+      valor: new Prisma.Decimal(avulsa.valor),
+      finalidade: "AULA_AVULSA" as const,
+      status: "RECEBIDA" as const,
+      ativa: false,
+    }
+    for (const event of ["PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"] as const) {
+      await expect(
+        aplicarWebhookPagamentoMatricula(mocks.tx as never, cobranca, {
+          id: event,
+          event,
+          payment: remotoRecebido,
+        }),
+      ).resolves.toMatchObject({ ok: true })
+    }
+    expect(mocks.tx.cobrancaMatriculaAsaas.findFirst).not.toHaveBeenCalled()
+    expect(mocks.tx.cobrancaMatriculaAsaas.update).not.toHaveBeenCalled()
+  })
+
+  it("inclui Pix avulso pendente e complementos vinculados no lote de recuperação", async () => {
     mocks.obterCobrancaAsaas.mockResolvedValue(remotoRecebido)
     mocks.tx.cobrancaMatriculaAsaas.findUniqueOrThrow
       .mockResolvedValueOnce(avulsa)
@@ -2217,23 +2308,32 @@ describe("reconciliação de Pix de aula avulsa", () => {
     expect(mocks.db.cobrancaMatriculaAsaas.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          finalidade: "AULA_AVULSA",
-          status: "PENDENTE",
-          ativa: true,
           asaasPaymentId: { not: null },
           OR: expect.arrayContaining([
             expect.objectContaining({
-              acessoAulaAvulsaId: null,
-              solicitacao: expect.objectContaining({
-                status: "PENDENTE",
-                tipoPagamento: "AULA_AVULSA",
-              }),
+              finalidade: "AULA_AVULSA",
+              status: "PENDENTE",
+              ativa: true,
+              OR: expect.arrayContaining([
+                expect.objectContaining({
+                  acessoAulaAvulsaId: null,
+                  solicitacao: expect.objectContaining({
+                    status: "PENDENTE",
+                    tipoPagamento: "AULA_AVULSA",
+                  }),
+                }),
+                expect.objectContaining({
+                  acessoAulaAvulsa: {
+                    status: "PENDENTE_PAGAMENTO",
+                    aula: { fim: { gte: expect.any(Date) } },
+                  },
+                }),
+              ]),
             }),
             expect.objectContaining({
-              acessoAulaAvulsa: {
-                status: "PENDENTE_PAGAMENTO",
-                aula: { fim: { gte: expect.any(Date) } },
-              },
+              finalidade: "COMPLEMENTO_MENSALIDADE",
+              mensalidadeId: null,
+              vencimentoAsaas: { gte: expect.any(Date) },
             }),
           ]),
         }),
@@ -2264,9 +2364,11 @@ describe("reconciliação de Pix de aula avulsa", () => {
     expect(mocks.db.cobrancaMatriculaAsaas.updateMany).toHaveBeenCalledWith({
       where: {
         id: avulsa.id,
+        finalidade: "AULA_AVULSA",
         status: "PENDENTE",
         ativa: true,
         asaasPaymentId: avulsa.asaasPaymentId,
+        asaasCustomerId: avulsa.asaasCustomerId,
         atualizadoEm: avulsa.atualizadoEm,
       },
       data: { atualizadoEm: expect.any(Date) },

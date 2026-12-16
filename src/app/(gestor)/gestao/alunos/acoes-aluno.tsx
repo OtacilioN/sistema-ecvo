@@ -5,6 +5,7 @@ import {
   FileText,
   ImagePlus,
   KeyRound,
+  Link2,
   LockKeyhole,
   Pencil,
   Plus,
@@ -16,6 +17,7 @@ import {
 import { useRouter } from "next/navigation"
 import { useActionState, useEffect, useState } from "react"
 import { acaoAtualizarStatusTipoAluno, acaoExcluirAluno } from "@/app/actions/cadastros"
+import { acaoGerarLinkComplementoGestao } from "@/app/actions/financeiro"
 import { FormRedefinirSenhaUsuario } from "@/components/auth/form-redefinir-senha-usuario"
 import { Button } from "@/components/ui/button"
 import { Dialog } from "@/components/ui/dialog"
@@ -153,8 +155,43 @@ type Painel =
   | "trancar"
   | "destrancar"
   | "pixReativacao"
+  | "pixComplemento"
   | "excluir"
   | null
+
+function FormLinkComplemento({ alunoId }: { alunoId: string }) {
+  const [estado, acao, pendente] = useActionState(acaoGerarLinkComplementoGestao, undefined)
+  const link = estado && "link" in estado ? estado.link : null
+  const erro = estado && "erro" in estado ? estado.erro : null
+
+  return (
+    <form action={acao} className="space-y-4">
+      <input type="hidden" name="alunoId" value={alunoId} />
+      {link ? (
+        <div className="space-y-2">
+          <Label htmlFor="link-complemento">Link individual do Pix</Label>
+          <Input
+            id="link-complemento"
+            value={link}
+            readOnly
+            onFocus={(evento) => evento.currentTarget.select()}
+          />
+        </div>
+      ) : (
+        <>
+          {erro && (
+            <p role="alert" className="text-sm text-destructive">
+              {erro}
+            </p>
+          )}
+          <Button type="submit" disabled={pendente}>
+            {pendente ? "Preparando o link…" : "Gerar link individual"}
+          </Button>
+        </>
+      )}
+    </form>
+  )
+}
 
 /** Menu de ações por linha da tabela de alunos. */
 export function AcoesAluno({
@@ -238,6 +275,17 @@ export function AcoesAluno({
                   Anexar documento
                 </ItemMenu>
                 <SeparadorMenu />
+                {aluno.tipo === "AVULSO" && aluno.status === "ATIVO" && !aluno.planoId && (
+                  <ItemMenu
+                    icone={Link2}
+                    onClick={() => {
+                      fecharMenu()
+                      setPainel("pixComplemento")
+                    }}
+                  >
+                    Link do complemento de R$ 80,00
+                  </ItemMenu>
+                )}
                 {aluno.status === "TRANCADO" && (
                   <ItemMenu
                     icone={QrCode}
@@ -378,6 +426,17 @@ export function AcoesAluno({
       {painel === "pixReativacao" && podeAdministrar && aluno.status === "TRANCADO" && (
         <Dialog aberto aoFechar={fechar} titulo="Gerar PIX de reativação" descricao={aluno.nome}>
           <FormPixReativacao alunoId={aluno.id} aoFechar={fechar} />
+        </Dialog>
+      )}
+
+      {painel === "pixComplemento" && podeAdministrar && (
+        <Dialog
+          aberto
+          aoFechar={fechar}
+          titulo="Link do complemento de R$ 80,00"
+          descricao={aluno.nome}
+        >
+          <FormLinkComplemento alunoId={aluno.id} />
         </Dialog>
       )}
 

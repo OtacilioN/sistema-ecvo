@@ -1,6 +1,8 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { z } from "zod"
+import { faturaPixComplementoDisponivel } from "@/lib/asaas/fatura"
 import { exigirAluno, exigirPapel } from "@/lib/auth/dal"
 import {
   cancelarCobrancaAsaasPendente,
@@ -334,6 +336,25 @@ export async function acaoVerificarComplementoAulaAvulsa(
   revalidatePath("/gestao/auditoria")
   if (!resultado.ok) return { erro: resultado.motivo }
   return { ok: true }
+}
+
+export type EstadoLinkComplemento = { erro: string } | { link: string } | undefined
+
+export async function acaoGerarLinkComplementoGestao(
+  _: EstadoLinkComplemento,
+  formData: FormData,
+): Promise<EstadoLinkComplemento> {
+  await exigirPapel("GESTOR")
+  const alunoId = z.string().trim().min(1).max(128).safeParse(formData.get("alunoId"))
+  if (!alunoId.success) return { erro: "Aluno inválido." }
+
+  const resultado = await gerarCobrancaComplementoAulaAvulsaAsaas(alunoId.data)
+  if (!resultado.ok) return { erro: resultado.motivo }
+  revalidatePath("/aluno/financeiro")
+  revalidatePath("/gestao/alunos")
+  revalidatePath("/gestao/auditoria")
+  const link = faturaPixComplementoDisponivel(resultado.cobranca)
+  return link ? { link } : { erro: "O link do complemento ainda não está disponível." }
 }
 
 export async function acaoAtivarPixAutomaticoAluno(

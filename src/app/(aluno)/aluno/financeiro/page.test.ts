@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   aluno: vi.fn(),
   reativacoes: vi.fn(),
   qrCode: vi.fn(),
+  acessoAvulsa: vi.fn(),
 }))
 
 vi.mock("@/lib/auth/dal", () => ({ exigirAluno: async () => ({ alunoId: "aluno-1" }) }))
@@ -17,10 +18,13 @@ vi.mock("@/lib/db", () => ({
 }))
 vi.mock("qrcode", () => ({ default: { toDataURL: mocks.qrCode } }))
 vi.mock("@/lib/services/pagamento-matricula.service", () => ({
-  obterConversaoAulaAvulsa: async () => null,
+  obterConversaoAulaAvulsa: mocks.acessoAvulsa,
   pixCobrancaMatriculaDisponivel: () => false,
 }))
-vi.mock("./fechar-mensalidade-aula-avulsa", () => ({ FecharMensalidadeAulaAvulsa: () => null }))
+vi.mock("./fechar-mensalidade-aula-avulsa", () => ({
+  FecharMensalidadeAulaAvulsa: ({ faturaUrl }: { faturaUrl?: string }) =>
+    createElement("div", { "data-fatura-complemento": faturaUrl }),
+}))
 vi.mock("./pagamento-pix", () => ({
   CancelarPixAutomatico: () => null,
   ProgramarPixRecorrente: (props: { totalCiclosInicial?: number; rotuloAcao?: string }) =>
@@ -132,6 +136,46 @@ beforeEach(() => {
   mocks.aluno.mockReset().mockResolvedValue(alunoFinanceiro())
   mocks.reativacoes.mockReset().mockResolvedValue([])
   mocks.qrCode.mockReset().mockResolvedValue("data:image/png;base64,QR")
+  mocks.acessoAvulsa.mockReset().mockResolvedValue(null)
+})
+
+it.each([
+  { url: "https://www.asaas.com/i/fatura-individual", vencida: false, visivel: true },
+  { url: "https://www.asaas.com/i/fatura-individual", vencida: true, visivel: false },
+  {
+    url: "https://www.asaas.com.outro.example/i/fatura-individual",
+    vencida: false,
+    visivel: false,
+  },
+])("oferece fatura do complemento só para cobrança utilizável: $visivel", async (caso) => {
+  mocks.aluno.mockResolvedValue({
+    ...alunoFinanceiro(),
+    tipo: "AVULSO",
+    planoId: null,
+    plano: null,
+    mensalidades: [],
+    solicitacaoMatricula: { tipoPagamento: "AULA_AVULSA" },
+  })
+  mocks.acessoAvulsa.mockResolvedValue({
+    prazoConversao: new Date("2026-11-16T03:00:00Z"),
+    valorPago: 20,
+    aula: { inicio: new Date("2026-11-11T12:00:00Z") },
+    solicitacao: {
+      cobrancasAsaas: [
+        {
+          finalidade: "COMPLEMENTO_MENSALIDADE",
+          status: "PENDENTE",
+          ativa: true,
+          asaasPaymentId: "pay-complemento",
+          vencimentoAsaas: new Date(caso.vencida ? "2026-11-10T12:00:00Z" : "2026-11-16T03:00:00Z"),
+          invoiceUrl: caso.url,
+        },
+      ],
+    },
+  })
+
+  const { html } = await renderizar()
+  expect(html.includes(`data-fatura-complemento="${caso.url}"`)).toBe(caso.visivel)
 })
 
 describe("programação de PIX recorrente no financeiro do aluno", () => {
