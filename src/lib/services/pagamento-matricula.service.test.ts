@@ -7,10 +7,10 @@ const mocks = vi.hoisted(() => {
     operacaoIsencaoTrancamento: { findFirst: vi.fn() },
     solicitacaoMatricula: { findUnique: vi.fn() },
     acessoAulaAvulsa: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
-    aluno: { findUnique: vi.fn(), update: vi.fn() },
+    aluno: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     alunoPlanoModalidade: { upsert: vi.fn() },
     comparecimento: { updateMany: vi.fn() },
-    mensalidade: { update: vi.fn() },
+    mensalidade: { findUnique: vi.fn(), update: vi.fn() },
     cobrancaAsaas: { create: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     cobrancaMatriculaAsaas: {
       findFirst: vi.fn(),
@@ -175,7 +175,8 @@ function pagamentoRemoto(
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.tx.aluno.findUnique.mockResolvedValue({ status: "ATIVO" })
+  mocks.tx.aluno.findUnique.mockResolvedValue({ status: "ATIVO", tipo: "AVULSO", planoId: null })
+  mocks.tx.mensalidade.findUnique.mockResolvedValue(null)
   mocks.tx.operacaoIsencaoTrancamento.findFirst.mockResolvedValue(null)
   vi.useFakeTimers()
   vi.setSystemTime(new Date("2026-09-01T00:14:00.000Z"))
@@ -245,6 +246,7 @@ function configurarComplemento() {
   mocks.tx.acessoAulaAvulsa.findFirst.mockResolvedValue({ id: "acesso-1" })
   mocks.tx.acessoAulaAvulsa.findUnique.mockResolvedValue({
     id: "acesso-1",
+    aulaId: "aula-inicial",
     solicitacaoId: "solicitacao-1",
     status: "ATIVO",
     prazoConversao: new Date("2026-09-07T03:00:00.000Z"),
@@ -269,6 +271,7 @@ function configurarComplemento() {
       },
     },
     solicitacao: {
+      aulaAvulsaId: "aula-inicial",
       plano: { id: "plano-1", ativo: true, periodicidade: "MENSAL", valor: 100 },
     },
   })
@@ -602,11 +605,73 @@ describe("sincronização e reemissão", () => {
         finalidade: "COMPLEMENTO_MENSALIDADE",
         valor: expect.anything(),
         competencia: "2026-09",
+        acessoAulaAvulsaId: null,
       }),
     })
     expect(mocks.criarCobrancaAsaas).toHaveBeenCalledWith(
       expect.objectContaining({ value: 80, description: "Complemento da mensalidade ECVO" }),
     )
+  })
+
+  it("mantém como crédito o acesso com complemento emitido se outra aula foi comprada", async () => {
+    const { cobranca } = configurarComplementoComSplitPreparado()
+    const candidato = { acessoAulaAvulsaId: "acesso-1" }
+    mocks.tx.cobrancaMatriculaAsaas.findFirst.mockImplementation(({ where }) =>
+      where.solicitacao ? candidato : cobranca,
+    )
+    mocks.tx.acessoAulaAvulsa.findFirst.mockImplementation(({ where }) =>
+      where.id === "acesso-1" ? { id: "acesso-1" } : { id: "acesso-novo" },
+    )
+
+    await gerarCobrancaComplementoAulaAvulsaAsaas("aluno-1", {
+      agora: new Date("2026-09-01T12:00:00.000Z"),
+    })
+
+    expect(mocks.tx.acessoAulaAvulsa.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "acesso-1" } }),
+    )
+    expect(mocks.tx.cobrancaMatriculaAsaas.create).not.toHaveBeenCalled()
+  })
+
+  it("protege a competência que já tem uma mensalidade aberta para reativação", async () => {
+    configurarComplemento()
+    mocks.tx.mensalidade.findUnique.mockResolvedValue({ id: "mensalidade-reativacao" })
+
+    const resultado = await gerarCobrancaComplementoAulaAvulsaAsaas("aluno-1", {
+      agora: new Date("2026-09-01T12:00:00.000Z"),
+    })
+
+    expect(resultado).toMatchObject({ ok: false })
+    expect(mocks.tx.mensalidade.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { alunoId_competencia: { alunoId: "aluno-1", competencia: "2026-09" } },
+      }),
+    )
+    expect(mocks.tx.cobrancaMatriculaAsaas.create).not.toHaveBeenCalled()
+    expect(mocks.criarCobrancaAsaas).not.toHaveBeenCalled()
+  })
+
+  it("bloqueia um novo complemento enquanto o Pix anterior vencido segue em aberto", async () => {
+    const { cobranca } = configurarComplementoComSplitPreparado()
+    Object.assign(cobranca, { status: "VENCIDA", asaasPaymentId: "pay-complemento-1" })
+    mocks.tx.cobrancaMatriculaAsaas.findFirst.mockImplementation(({ where }) =>
+      where.solicitacao
+        ? { id: cobranca.id, solicitacao: { aulaAvulsaId: "aula-inicial" } }
+        : cobranca,
+    )
+    mocks.obterCobrancaAsaas.mockResolvedValue({ status: "OVERDUE" })
+    const agora = new Date("2026-09-08T12:00:00.000Z")
+
+    expect(await gerarCobrancaComplementoAulaAvulsaAsaas("aluno-1", { agora })).toMatchObject({
+      ok: false,
+      motivo: expect.stringContaining("Pix anterior"),
+    })
+    expect(
+      await gerarCobrancaComplementoAulaAvulsaAsaas("aluno-1", { agora, verificar: true }),
+    ).toMatchObject({ ok: false, motivo: expect.stringContaining("conciliar") })
+    expect(mocks.obterCobrancaAsaas).toHaveBeenCalledExactlyOnceWith("pay-complemento-1")
+    expect(mocks.tx.cobrancaMatriculaAsaas.create).not.toHaveBeenCalled()
+    expect(mocks.excluirCobrancaAsaas).not.toHaveBeenCalled()
   })
 
   it("envia e confirma split de R$ 60 no complemento de R$ 80", async () => {
@@ -1300,10 +1365,14 @@ describe("sincronização e reemissão", () => {
     expect(mocks.aprovarMatricula).not.toHaveBeenCalled()
   })
 
-  it("converte R$ 20 + R$ 80 em mensalidade paga de R$ 100 após PAYMENT_RECEIVED", async () => {
+  it.each([
+    null,
+    "acesso-1",
+  ])("converte R$ 20 + R$ 80 após PAYMENT_RECEIVED com chave de acesso %s", async (acessoAulaAvulsaId) => {
     const cobrancaComplemento = {
       id: "cobranca-complemento-1",
       solicitacaoId: "solicitacao-1",
+      acessoAulaAvulsaId,
       status: "PENDENTE" as const,
       finalidade: "COMPLEMENTO_MENSALIDADE" as const,
       asaasPaymentId: "pay-complemento-1",
@@ -1326,22 +1395,27 @@ describe("sincronização e reemissão", () => {
       ...cobrancaComplemento,
       solicitacao: {
         plano: { id: "plano-1", ativo: true, periodicidade: "MENSAL", valor: 100 },
-        aluno: { id: "aluno-1", usuarioId: "usuario-1", tipo: "AVULSO", planoId: null },
-        acessoAulaAvulsa: {
-          id: "acesso-1",
-          status: "USADO",
-          valorPago: new Prisma.Decimal(20),
-          valorPlanoSnapshot: new Prisma.Decimal(100),
-          valorComplemento: new Prisma.Decimal(80),
-          prazoConversao: new Date("2026-09-07T03:00:00.000Z"),
-          aula: {
-            inicio: new Date("2026-09-05T12:00:00.000Z"),
-            turma: { modalidadeId: "modalidade-1" },
-          },
-        },
+        alunoId: "aluno-1",
+        aulaAvulsaId: acessoAulaAvulsaId ? "aula-inicial" : "aula-paga",
       },
     })
-    mocks.tx.acessoAulaAvulsa.findUnique.mockResolvedValue({ status: "USADO" })
+    mocks.tx.acessoAulaAvulsa.findUnique
+      .mockResolvedValueOnce({
+        id: "acesso-1",
+        solicitacaoId: "solicitacao-1",
+        alunoId: "aluno-1",
+        aluno: { id: "aluno-1", usuarioId: "usuario-1" },
+        status: "USADO",
+        valorPago: new Prisma.Decimal(20),
+        valorPlanoSnapshot: new Prisma.Decimal(100),
+        valorComplemento: new Prisma.Decimal(80),
+        prazoConversao: new Date("2026-09-07T03:00:00.000Z"),
+        aula: {
+          inicio: new Date("2026-09-05T12:00:00.000Z"),
+          turma: { modalidadeId: "modalidade-1" },
+        },
+      })
+      .mockResolvedValue({ status: "USADO" })
     mocks.tx.aluno.findUnique.mockResolvedValue({ tipo: "AVULSO", planoId: null })
     mocks.obterOuCriarMensalidadeNaTransacao.mockResolvedValue({
       ok: true,
@@ -1375,6 +1449,13 @@ describe("sincronização e reemissão", () => {
     )
 
     expect(resultado).toEqual({ ok: true, duplicado: false })
+    expect(mocks.tx.acessoAulaAvulsa.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: acessoAulaAvulsaId
+          ? { id: acessoAulaAvulsaId }
+          : { alunoId_aulaId: { alunoId: "aluno-1", aulaId: "aula-paga" } },
+      }),
+    )
     expect(mocks.tx.aluno.update).toHaveBeenCalledWith({
       where: { id: "aluno-1" },
       data: expect.objectContaining({ tipo: "MENSALISTA", planoId: "plano-1" }),
@@ -1413,6 +1494,11 @@ describe("sincronização e reemissão", () => {
       vencimentoAsaas: new Date("2026-09-01T15:00:00.000Z"),
     }
     mocks.tx.cobrancaMatriculaAsaas.findFirst.mockResolvedValue(null)
+    mocks.tx.acessoAulaAvulsa.findFirst.mockResolvedValue({
+      id: "acesso-1",
+      alunoId: "aluno-1",
+      aulaId: "aula-1",
+    })
     mocks.tx.acessoAulaAvulsa.findUnique.mockResolvedValue({
       id: "acesso-1",
       solicitacaoId: "solicitacao-1",
@@ -1423,6 +1509,7 @@ describe("sincronização e reemissão", () => {
       aluno: { id: "aluno-1", usuarioId: "usuario-1" },
     })
     mocks.tx.comparecimento.updateMany.mockResolvedValue({ count: 1 })
+    mocks.tx.aluno.updateMany.mockResolvedValue({ count: 1 })
 
     const resultado = await aplicarWebhookPagamentoMatricula(mocks.tx as never, cobrancaAvulsa, {
       id: "evt-avulsa-estornada",
@@ -1449,8 +1536,8 @@ describe("sincronização e reemissão", () => {
       where: { alunoId: "aluno-1", aulaId: "aula-1", status: "CONFIRMADO" },
       data: expect.objectContaining({ status: "CANCELADO_GESTOR" }),
     })
-    expect(mocks.tx.aluno.update).toHaveBeenCalledWith({
-      where: { id: "aluno-1" },
+    expect(mocks.tx.aluno.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "aluno-1", planoId: null, tipo: "AVULSO" }),
       data: { status: "CANCELADO" },
     })
   })
@@ -1695,6 +1782,7 @@ describe("conversão do complemento confirmado por consulta ao Asaas", () => {
     const aluno = {
       id: "aluno-1",
       usuarioId: "usuario-1",
+      status: "ATIVO",
       tipo: "AVULSO",
       planoId: null,
       cpf: "52998224725",
@@ -1705,6 +1793,8 @@ describe("conversão do complemento confirmado por consulta ao Asaas", () => {
     const acesso = {
       id: "acesso-1",
       solicitacaoId: "solicitacao-1",
+      alunoId: "aluno-1",
+      aulaId: "aula-inicial",
       status: "ATIVO",
       prazoConversao: new Date("2026-09-14T03:00:00.000Z"),
       valorPago: new Prisma.Decimal(20),
@@ -1715,7 +1805,7 @@ describe("conversão do complemento confirmado por consulta ao Asaas", () => {
         inicio: new Date("2026-09-11T23:00:00.000Z"),
         turma: { modalidadeId: "modalidade-1" },
       },
-      solicitacao: { plano },
+      solicitacao: { plano, aulaAvulsaId: "aula-inicial" },
     }
     let cobranca = {
       ...cobrancaAntiga,
@@ -1741,11 +1831,15 @@ describe("conversão do complemento confirmado por consulta ao Asaas", () => {
       Object.assign(acesso, data),
     )
     mocks.tx.aluno.findUnique.mockResolvedValue(aluno)
-    mocks.tx.cobrancaMatriculaAsaas.findFirst.mockImplementation(async () => cobranca)
+    mocks.tx.cobrancaMatriculaAsaas.findFirst.mockImplementation(async ({ select }) =>
+      select?.solicitacao
+        ? { ...cobranca, solicitacao: { aulaAvulsaId: "aula-inicial" } }
+        : cobranca,
+    )
     mocks.tx.cobrancaMatriculaAsaas.findUniqueOrThrow.mockImplementation(async () => cobranca)
     mocks.tx.cobrancaMatriculaAsaas.findUnique.mockImplementation(async () => ({
       ...cobranca,
-      solicitacao: { plano, aluno, acessoAulaAvulsa: acesso },
+      solicitacao: { plano, alunoId: aluno.id, aulaAvulsaId: "aula-inicial" },
     }))
     mocks.tx.cobrancaMatriculaAsaas.update.mockImplementation(async ({ data }) => {
       cobranca = { ...cobranca, ...data }
@@ -1843,6 +1937,22 @@ describe("conversão do complemento confirmado por consulta ao Asaas", () => {
     })
     expect(mocks.tx.aluno.update).not.toHaveBeenCalled()
     expect(mocks.obterOuCriarMensalidadeNaTransacao).not.toHaveBeenCalled()
+  })
+
+  it("baixa o complemento verificado na semana seguinte se o pagamento foi recebido no prazo", async () => {
+    prepararConsulta("VENCIDA")
+    const agora = new Date("2026-09-15T12:00:00.000Z")
+
+    const resultado = await gerarCobrancaComplementoAulaAvulsaAsaas("aluno-1", {
+      agora,
+      verificar: true,
+    })
+
+    expect(resultado).toMatchObject({
+      ok: true,
+      cobranca: { status: "RECEBIDA", mensalidadeId: "mensalidade-1" },
+    })
+    expect(mocks.criarCobrancaAsaas).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -2111,10 +2221,21 @@ describe("reconciliação de Pix de aula avulsa", () => {
           status: "PENDENTE",
           ativa: true,
           asaasPaymentId: { not: null },
-          solicitacao: expect.objectContaining({
-            status: "PENDENTE",
-            tipoPagamento: "AULA_AVULSA",
-          }),
+          OR: expect.arrayContaining([
+            expect.objectContaining({
+              acessoAulaAvulsaId: null,
+              solicitacao: expect.objectContaining({
+                status: "PENDENTE",
+                tipoPagamento: "AULA_AVULSA",
+              }),
+            }),
+            expect.objectContaining({
+              acessoAulaAvulsa: {
+                status: "PENDENTE_PAGAMENTO",
+                aula: { fim: { gte: expect.any(Date) } },
+              },
+            }),
+          ]),
         }),
         take: 20,
       }),

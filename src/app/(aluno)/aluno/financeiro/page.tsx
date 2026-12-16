@@ -1,9 +1,11 @@
 import { AlertTriangle, Repeat2 } from "lucide-react"
+import Link from "next/link"
 import QRCode from "qrcode"
 import { AvisoCpfPendente } from "@/components/aviso-cpf-pendente"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { situacaoConversaoAulaAvulsa } from "@/lib/aula-avulsa"
+import { ROTA_COMPRA_AULA_AVULSA, situacaoConversaoAulaAvulsa } from "@/lib/aula-avulsa"
 import { exigirAluno } from "@/lib/auth/dal"
 import { db } from "@/lib/db"
 import { resumoAdimplencia } from "@/lib/financeiro/adimplencia"
@@ -35,6 +37,7 @@ export default async function Page() {
       where: { id: alunoId },
       include: {
         plano: true,
+        solicitacaoMatricula: { select: { tipoPagamento: true } },
         responsavel: { select: { cpf: true, responsavelFinanceiro: true } },
         modalidadesPlano: { select: { modalidade: { select: { nome: true } } } },
         mensalidades: {
@@ -111,9 +114,12 @@ export default async function Page() {
     ? situacaoConversaoAulaAvulsa({ inicioAula: acessoAulaAvulsa.aula.inicio, agora })
     : null
   const cobrancaComplemento = acessoAulaAvulsa?.solicitacao.cobrancasAsaas[0] ?? null
-  const pixComplementoDisponivel = cobrancaComplemento
-    ? pixCobrancaMatriculaDisponivel(cobrancaComplemento, agora)
-    : false
+  const verificarComplementoAnterior = acessoAulaAvulsa?.verificarAnterior ?? false
+  const pixComplementoDisponivel = Boolean(
+    !verificarComplementoAnterior &&
+      cobrancaComplemento &&
+      pixCobrancaMatriculaDisponivel(cobrancaComplemento, agora),
+  )
   const qrCodeComplementoDataUrl =
     pixComplementoDisponivel && cobrancaComplemento?.pixCopiaECola
       ? await QRCode.toDataURL(cobrancaComplemento.pixCopiaECola, { margin: 1 })
@@ -243,9 +249,19 @@ export default async function Page() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight">Financeiro</h1>
-        <p className="text-sm text-muted-foreground">Plano, mensalidades e pagamentos.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight">Financeiro</h1>
+          <p className="text-sm text-muted-foreground">Plano, mensalidades e pagamentos.</p>
+        </div>
+        {aluno.tipo === "AVULSO" &&
+          aluno.solicitacaoMatricula?.tipoPagamento === "AULA_AVULSA" &&
+          !aluno.planoId &&
+          aluno.status === "ATIVO" && (
+            <Button variant="outline" asChild>
+              <Link href={ROTA_COMPRA_AULA_AVULSA}>Aulas avulsas</Link>
+            </Button>
+          )}
       </div>
 
       <AvisoCpfPendente cpf={aluno.cpf} responsavel={aluno.responsavel} />
@@ -426,14 +442,17 @@ export default async function Page() {
               />
             </div>
             <p className="text-sm text-muted-foreground">
-              {situacaoConversao === "AGUARDANDO_SEMANA"
-                ? "O complemento de R$ 80,00 ficará disponível na segunda-feira da semana da aula."
-                : situacaoConversao === "EXPIRADA"
-                  ? "O prazo para aproveitar os R$ 20,00 como crédito da mensalidade terminou."
-                  : "Pague o complemento de R$ 80,00. Após a confirmação do Asaas, sua mensalidade de R$ 100,00 será criada como paga e o plano mensal ficará ativo."}
+              {verificarComplementoAnterior
+                ? "Verifique o Pix anterior antes de usar o crédito de outra aula."
+                : situacaoConversao === "AGUARDANDO_SEMANA"
+                  ? "O complemento de R$ 80,00 ficará disponível na segunda-feira da semana da aula."
+                  : situacaoConversao === "EXPIRADA"
+                    ? "O prazo para aproveitar os R$ 20,00 como crédito da mensalidade terminou."
+                    : "Pague o complemento de R$ 80,00. Após a confirmação do Asaas, sua mensalidade de R$ 100,00 será criada como paga e o plano mensal ficará ativo."}
             </p>
             <FecharMensalidadeAulaAvulsa
-              disponivel={situacaoConversao === "DISPONIVEL"}
+              disponivel={situacaoConversao === "DISPONIVEL" && !verificarComplementoAnterior}
+              verificarAnterior={verificarComplementoAnterior}
               pixCopiaECola={pixComplementoDisponivel ? cobrancaComplemento?.pixCopiaECola : null}
               qrCodeDataUrl={qrCodeComplementoDataUrl}
               cobrancaPendente={Boolean(

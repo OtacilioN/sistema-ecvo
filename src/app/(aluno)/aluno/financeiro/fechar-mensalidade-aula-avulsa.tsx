@@ -14,12 +14,14 @@ import { useAtualizacaoPagamento } from "@/components/use-atualizacao-pagamento"
 
 export function FecharMensalidadeAulaAvulsa({
   disponivel,
+  verificarAnterior,
   pixCopiaECola,
   qrCodeDataUrl,
   cobrancaPendente,
   versaoPagamento,
 }: {
   disponivel: boolean
+  verificarAnterior?: boolean
   pixCopiaECola?: string | null
   qrCodeDataUrl?: string | null
   cobrancaPendente: boolean
@@ -53,6 +55,13 @@ export function FecharMensalidadeAulaAvulsa({
           <form action={acaoGerar}>
             <BotaoEnviar>
               <QrCode className="size-4" /> Gerar PIX de R$ 80,00
+            </BotaoEnviar>
+          </form>
+        )}
+        {verificarAnterior && (
+          <form action={acaoVerificar}>
+            <BotaoEnviar variant="outline">
+              <RefreshCw className="size-4" /> Verificar Pix anterior
             </BotaoEnviar>
           </form>
         )}

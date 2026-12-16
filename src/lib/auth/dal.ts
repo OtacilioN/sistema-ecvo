@@ -110,6 +110,14 @@ export async function exigirAlunoTrancado() {
   return { usuario, alunoId: usuario.aluno.id }
 }
 
+/** Autoriza o checkout, inclusive para alunos cuja matrícula está trancada. */
+export async function exigirAlunoParaCompraAvulsa() {
+  const usuario = await carregarUsuarioAtual()
+  if (usuario.papel !== "ALUNO") redirect(HOME_POR_PAPEL[usuario.papel])
+  if (!usuario.aluno) redirect(ROTA_SESSAO_INVALIDA)
+  return { usuario, alunoId: usuario.aluno.id, status: usuario.aluno.status }
+}
+
 /**
  * Exige que o usuário tenha um dos papéis informados.
  * Redireciona para a home do próprio papel se não autorizado (evita vazar rotas).

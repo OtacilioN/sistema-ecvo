@@ -20,6 +20,7 @@ export async function trancarAlunosInadimplentes(params: { alunoId?: string; ago
   const mensalidadeElegivel = {
     status: { in: ["EM_ABERTO", "VENCIDA"] },
     vencimento: { lt: limiteExclusivo },
+    OR: [{ reativacaoMatricula: false }, { aluno: { NOT: { tipo: "AVULSO", planoId: null } } }],
   } satisfies Prisma.MensalidadeWhereInput
   const candidatos = await db.aluno.findMany({
     where: {

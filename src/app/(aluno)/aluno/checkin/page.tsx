@@ -216,7 +216,7 @@ export default async function CheckinGlobalPage({
               <p className="font-medium text-foreground">Check-in ainda não liberado.</p>
               <p className="mt-1">
                 {acessoAvulsoControlado
-                  ? "O check-in fica disponível somente na aula avulsa escolhida."
+                  ? "O check-in fica disponível nas aulas avulsas pagas."
                   : "Sua matrícula precisa estar ativa e vinculada a um plano de pagamento."}
               </p>
             </div>

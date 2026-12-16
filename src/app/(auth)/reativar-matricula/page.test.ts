@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   aluno: vi.fn(),
   mensalidade: vi.fn(),
   cobranca: vi.fn(),
+  cadastroAvulso: vi.fn(),
   avulsaPronta: vi.fn(),
   pagamento: vi.fn((_props: Record<string, unknown>) => null),
   redirect: vi.fn(),
@@ -23,6 +24,9 @@ vi.mock("@/lib/db", () => ({
   },
 }))
 vi.mock("@/app/actions/auth", () => ({ sair: vi.fn() }))
+vi.mock("@/lib/services/aula-avulsa-compra.service", () => ({
+  obterCadastroRecompraAulaAvulsa: mocks.cadastroAvulso,
+}))
 vi.mock("@/lib/services/matricula-trancada.service", () => ({
   prepararMensalidadeReativacao: mocks.mensalidade,
 }))
@@ -36,6 +40,7 @@ import Page from "./page"
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.cadastroAvulso.mockResolvedValue(null)
   mocks.avulsaPronta.mockResolvedValue(null)
   mocks.mensalidade.mockResolvedValue({ ok: false, exigeCobrancaAvulsa: true, motivo: "isenta" })
   mocks.cobranca.mockResolvedValue({ ok: false, motivo: "A cobrança está sendo conciliada." })
@@ -54,6 +59,29 @@ describe("reativação durante a renderização", () => {
     mocks.aluno.mockResolvedValue({ status: "TRANCADO" })
     await expect(Page()).resolves.toBeTruthy()
     expect(mocks.redirect).not.toHaveBeenCalled()
+  })
+
+  it("oferece aulas ao avulso trancado sem gerar PIX mensal antecipadamente", async () => {
+    mocks.aluno.mockResolvedValue({ status: "TRANCADO" })
+    mocks.cadastroAvulso.mockResolvedValue({ modalidade: { id: "modalidade-1", nome: "Boxe" } })
+
+    const pagina = renderToStaticMarkup(await Page())
+    expect(pagina).toContain('href="/comprar-aula-avulsa"')
+    expect(pagina).toContain('href="/reativar-matricula?opcao=mensalidade"')
+    expect(mocks.avulsaPronta).not.toHaveBeenCalled()
+    expect(mocks.mensalidade).not.toHaveBeenCalled()
+    expect(mocks.cobranca).not.toHaveBeenCalled()
+  })
+
+  it("prepara o PIX mensal quando o avulso escolhe a mensalidade", async () => {
+    mocks.aluno.mockResolvedValue({ status: "TRANCADO" })
+    mocks.cadastroAvulso.mockResolvedValue({ modalidade: { id: "modalidade-1", nome: "Boxe" } })
+
+    const pagina = renderToStaticMarkup(
+      await Page({ searchParams: Promise.resolve({ opcao: "mensalidade" }) }),
+    )
+    expect(mocks.mensalidade).toHaveBeenCalledWith({ alunoId: "aluno-1", autorId: "usuario-1" })
+    expect(pagina).toContain("Voltar às opções de reativação")
   })
 
   it("exibe o QR já emitido pela gestão sem preparar outra cobrança", async () => {

@@ -20,12 +20,22 @@ import { chaveCompetencia, formatarDataInput } from "@/lib/utils/datas"
 /** Também executado na autenticação, para proteger sessões abertas antes do vencimento. */
 export async function trancarAvulsosExpirados(params: { alunoId?: string; agora?: Date } = {}) {
   const agora = params.agora ?? new Date()
+  const acessoVigente = {
+    status: { in: ["ATIVO", "USADO"] },
+    prazoConversao: { gt: agora },
+    aula: { cancelada: false },
+  } satisfies Prisma.AcessoAulaAvulsaWhereInput
   const acessos = await db.acessoAulaAvulsa.findMany({
     where: {
       ...(params.alunoId ? { alunoId: params.alunoId } : {}),
       status: { in: ["ATIVO", "USADO"] },
       prazoConversao: { lte: agora },
-      aluno: { tipo: "AVULSO", planoId: null, status: { in: [...STATUS_ALUNO_OPERACIONAIS] } },
+      aluno: {
+        tipo: "AVULSO",
+        planoId: null,
+        status: { in: [...STATUS_ALUNO_OPERACIONAIS] },
+        acessosAulaAvulsa: { none: acessoVigente },
+      },
     },
     select: { id: true, alunoId: true },
     orderBy: { id: "asc" },
@@ -47,6 +57,7 @@ export async function trancarAvulsosExpirados(params: { alunoId?: string; agora?
           planoId: null,
           status: { in: [...STATUS_ALUNO_OPERACIONAIS] },
           acessosAulaAvulsa: {
+            none: acessoVigente,
             some: {
               id: acesso.id,
               status: { in: ["ATIVO", "USADO"] },
@@ -260,7 +271,12 @@ export async function efetivarReativacaoMatricula(
   if (!mensalidade.reativacaoMatricula || mensalidade.reativadaEm) return
   await tx.$queryRaw`SELECT "id" FROM "Aluno" WHERE "id" = ${mensalidade.alunoId} FOR UPDATE`
   const aluno = await tx.aluno.findUnique({ where: { id: mensalidade.alunoId } })
-  if (aluno?.status !== "TRANCADO") return
+  if (
+    !aluno ||
+    (aluno.status !== "TRANCADO" &&
+      !(aluno.status === "ATIVO" && aluno.tipo === "AVULSO" && !aluno.planoId))
+  )
+    return
   if (aluno.planoId && aluno.planoId !== mensalidade.planoId) {
     throw new Error("O plano foi alterado durante a reativação. Conciliação necessária.")
   }
@@ -299,7 +315,7 @@ export async function efetivarReativacaoMatricula(
       acao: "STATUS_ALUNO",
       entidade: "Aluno",
       entidadeId: aluno.id,
-      valorAntigo: { status: "TRANCADO", tipo: aluno.tipo, planoId: aluno.planoId },
+      valorAntigo: { status: aluno.status, tipo: aluno.tipo, planoId: aluno.planoId },
       valorNovo: {
         status: "ATIVO",
         tipo: aluno.tipo === "AVULSO" ? "MENSALISTA" : aluno.tipo,

@@ -1,6 +1,7 @@
 import { fimExclusivoDaSemanaAcademia, inicioDaSemanaAcademia } from "@/lib/utils/datas"
 
 export const VALOR_AULA_AVULSA = 20
+export const ROTA_COMPRA_AULA_AVULSA = "/comprar-aula-avulsa"
 export const VALOR_MENSALIDADE_AULA_AVULSA = 100
 export const VALOR_COMPLEMENTO_AULA_AVULSA = 80
 

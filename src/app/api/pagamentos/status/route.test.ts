@@ -11,12 +11,14 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/auth/api", () => ({ obterUsuarioAtualApi: mocks.sessao }))
+vi.mock("@/lib/services/pagamento-matricula.service", () => ({
+  obterConversaoAulaAvulsa: mocks.acesso,
+}))
 vi.mock("@/lib/db", () => ({
   db: {
     solicitacaoMatricula: { findUnique: mocks.matricula },
     matriculaFamilia: { findUnique: mocks.familia },
     aluno: { findUnique: mocks.aluno },
-    acessoAulaAvulsa: { findFirst: mocks.acesso },
   },
 }))
 
@@ -69,6 +71,9 @@ describe("consulta leve de status do Pix", () => {
       tokenAcompanhamento: "token-individual",
       matriculaFamiliaId: null,
       planoId: { not: null },
+    })
+    expect(mocks.matricula.mock.calls[0][0].select.cobrancasAsaas.where).toEqual({
+      acessoAulaAvulsaId: null,
     })
     expect(mocks.sessao).not.toHaveBeenCalled()
   })

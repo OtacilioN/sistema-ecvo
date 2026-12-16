@@ -1,9 +1,11 @@
 import "server-only"
 import {
+  type CobrancaMatriculaAsaas,
   type FinalidadeCobrancaMatriculaAsaas,
   Prisma,
   type StatusCobrancaAsaas,
 } from "@prisma/client"
+import { alunoContaOperacionalmente } from "@/lib/alunos/status"
 import {
   type CobrancaAsaas as CobrancaRemotaAsaas,
   criarClienteAsaas,
@@ -42,6 +44,11 @@ import {
 } from "@/lib/services/asaas.service"
 import { registrarLog } from "@/lib/services/auditoria.service"
 import {
+  criarCobrancaRecompra,
+  type PedidoRecompra,
+  reservarPixRecompra,
+} from "@/lib/services/aula-avulsa-compra.service"
+import {
   calcularRepasseFinanceiro,
   montarRepasseSnapshotMensalidade,
   obterOuCriarMensalidadeNaTransacao,
@@ -53,6 +60,10 @@ import {
   notificarMatriculaAlunoAntigoPaga,
 } from "@/lib/services/matricula.service"
 import { criarNotificacao, enviarPushParaNotificacoes } from "@/lib/services/notificacao.service"
+import {
+  concluirRecompraAulaAvulsa,
+  tratarEstornoRecompraAulaAvulsa,
+} from "@/lib/services/recompra-aula-avulsa-recebimento.service"
 import {
   MOTIVO_CONTINGENCIA_SPLIT_ASAAS,
   payloadSplitAsaas,
@@ -173,6 +184,7 @@ export function obterPagamentoMatriculaPublico(tokenAcompanhamento: string) {
       },
       plano: { select: { nome: true, valor: true, valorBase: true, periodicidade: true } },
       cobrancasAsaas: {
+        where: { acessoAulaAvulsaId: null },
         orderBy: ordemCobrancaPixMatricula,
         take: 1,
         select: {
@@ -343,6 +355,7 @@ async function reservarCobranca(tokenAcompanhamento: string, familiaId?: string)
     const ultima = await tx.cobrancaMatriculaAsaas.findFirst({
       where: {
         solicitacaoId: solicitacao.id,
+        acessoAulaAvulsaId: null,
         finalidade: finalidadeInicial(solicitacao.tipoPagamento),
       },
       orderBy: { geracao: "desc" },
@@ -616,6 +629,25 @@ async function persistirCobranca(
     ) {
       return { cobranca: anterior, erroSplit: null }
     }
+    if (anterior.finalidade === "AULA_AVULSA" && anterior.acessoAulaAvulsaId) {
+      const divergencia = divergenciaWebhook(anterior, remota)
+      if (divergencia) throw new Error(divergencia)
+      if (remota.customer !== customerId || anterior.asaasCustomerId !== customerId) {
+        throw new Error("Cliente da cobrança de aula avulsa divergente.")
+      }
+      const resultado = await sincronizarCobrancaRecompra(tx, anterior, {
+        acessoId: anterior.acessoAulaAvulsaId,
+        asaasPaymentId: remota.id,
+        status,
+        statusAsaas: remota.status,
+        recebidaEm: interpretarDataAsaas(remota.paymentDate),
+        pixCopiaECola: qrValido ? (qrCode?.payload ?? null) : null,
+        qrCodeExpiraEm: qrValido ? qrCodeExpiraEm : null,
+        invoiceUrl: remota.invoiceUrl ?? null,
+        ultimoErro,
+      })
+      return { ...resultado, erroSplit: null }
+    }
     if (
       anterior.finalidade === "COMPLEMENTO_MENSALIDADE" &&
       (anterior.mensalidadeId ||
@@ -808,6 +840,7 @@ async function persistirCobranca(
 // cobrança ou QR Code, nem altera o checkout quando o Asaas ainda não recebeu.
 export async function reconciliarPagamentosAulasAvulsas(agora = new Date()) {
   const inicio = Date.now()
+  const desde = new Date(agora.getTime() - 24 * 60 * 60_000)
   const cobrancas = await db.cobrancaMatriculaAsaas.findMany({
     where: {
       finalidade: "AULA_AVULSA",
@@ -816,11 +849,22 @@ export async function reconciliarPagamentosAulasAvulsas(agora = new Date()) {
       asaasPaymentId: { not: null },
       asaasCustomerId: { not: null },
       atualizadoEm: { lte: new Date(agora.getTime() - 2 * 60_000) },
-      solicitacao: {
-        status: "PENDENTE",
-        tipoPagamento: "AULA_AVULSA",
-        aulaAvulsa: { fim: { gte: new Date(agora.getTime() - 24 * 60 * 60_000) } },
-      },
+      OR: [
+        {
+          acessoAulaAvulsaId: null,
+          solicitacao: {
+            status: "PENDENTE",
+            tipoPagamento: "AULA_AVULSA",
+            aulaAvulsa: { fim: { gte: desde } },
+          },
+        },
+        {
+          acessoAulaAvulsa: {
+            status: "PENDENTE_PAGAMENTO",
+            aula: { fim: { gte: desde } },
+          },
+        },
+      ],
     },
     orderBy: [{ atualizadoEm: "asc" }, { id: "asc" }],
     take: 20,
@@ -955,39 +999,132 @@ async function gerarCobrancaMatriculaInterna(
   }
 }
 
-export function obterConversaoAulaAvulsa(alunoId: string) {
-  return db.acessoAulaAvulsa.findFirst({
-    where: { alunoId },
+const STATUS_COMPLEMENTO_EM_ABERTO: StatusCobrancaAsaas[] = [
+  "CRIANDO",
+  "PENDENTE",
+  "CANCELANDO",
+  "VENCIDA",
+  "ERRO",
+]
+
+async function identificarAcessoParaComplemento(
+  cliente: Prisma.TransactionClient,
+  alunoId: string,
+  agora: Date,
+) {
+  const tentativa = await cliente.cobrancaMatriculaAsaas.findFirst({
+    where: {
+      finalidade: "COMPLEMENTO_MENSALIDADE",
+      solicitacao: { alunoId },
+      OR: [
+        { status: { in: STATUS_COMPLEMENTO_EM_ABERTO } },
+        {
+          status: "CANCELADA",
+          asaasPaymentId: { not: null },
+          OR: [{ statusAsaas: null }, { statusAsaas: { not: "DELETED" } }],
+        },
+        { status: "RECEBIDA", mensalidadeId: null },
+      ],
+    },
     orderBy: { criadoEm: "desc" },
+    select: {
+      id: true,
+      acessoAulaAvulsaId: true,
+      solicitacao: { select: { aulaAvulsaId: true } },
+    },
+  })
+  const destino = tentativa?.acessoAulaAvulsaId
+    ? { id: tentativa.acessoAulaAvulsaId }
+    : tentativa?.solicitacao?.aulaAvulsaId
+      ? { aulaId: tentativa.solicitacao.aulaAvulsaId }
+      : null
+  if (destino) {
+    const acesso = await cliente.acessoAulaAvulsa.findFirst({
+      where: { alunoId, ...destino },
+      select: { id: true },
+    })
+    return acesso ? { ...acesso, tentativaId: tentativa?.id } : null
+  }
+
+  const where = {
+    alunoId,
+    status: { in: ["ATIVO", "USADO"] },
+    aula: { cancelada: false },
+  } satisfies Prisma.AcessoAulaAvulsaWhereInput
+  const vigente = await cliente.acessoAulaAvulsa.findFirst({
+    where: { ...where, prazoConversao: { gt: agora } },
+    orderBy: [{ prazoConversao: "asc" }, { aula: { inicio: "asc" } }, { id: "asc" }],
+    select: { id: true },
+  })
+  const acesso =
+    vigente ??
+    (await cliente.acessoAulaAvulsa.findFirst({
+      where,
+      orderBy: [{ prazoConversao: "desc" }, { id: "asc" }],
+      select: { id: true },
+    }))
+  return acesso ? { ...acesso, tentativaId: undefined } : null
+}
+
+function chaveCobrancasDoAcesso(acesso: {
+  id: string
+  aulaId: string
+  solicitacaoId: string
+  solicitacao: { aulaAvulsaId: string | null }
+}) {
+  return {
+    solicitacaoId: acesso.solicitacaoId,
+    acessoAulaAvulsaId: acesso.solicitacao.aulaAvulsaId === acesso.aulaId ? null : acesso.id,
+  }
+}
+
+export async function obterConversaoAulaAvulsa(alunoId: string, agora = new Date()) {
+  const identificado = await identificarAcessoParaComplemento(db, alunoId, agora)
+  if (!identificado) return null
+  const acesso = await db.acessoAulaAvulsa.findUnique({
+    where: { id: identificado.id },
     include: {
       aula: {
         select: {
           inicio: true,
           fim: true,
+          cancelada: true,
           turma: { select: { nome: true, local: true, modalidade: { select: { nome: true } } } },
         },
       },
       solicitacao: {
         select: {
+          aulaAvulsaId: true,
           plano: { select: { nome: true, valor: true, ativo: true, periodicidade: true } },
-          cobrancasAsaas: {
-            where: { finalidade: "COMPLEMENTO_MENSALIDADE" },
-            orderBy: { geracao: "desc" },
-            take: 1,
-          },
         },
       },
     },
   })
+  if (!acesso) return null
+  const complemento = await db.cobrancaMatriculaAsaas.findFirst({
+    where: identificado.tentativaId
+      ? { id: identificado.tentativaId }
+      : { ...chaveCobrancasDoAcesso(acesso), finalidade: "COMPLEMENTO_MENSALIDADE" },
+    orderBy: ordemCobrancaPixMatricula,
+  })
+  const acessoLiberado = ["ATIVO", "USADO"].includes(acesso.status) && !acesso.aula.cancelada
+  if (!acessoLiberado && !identificado.tentativaId) return null
+  return {
+    ...acesso,
+    verificarAnterior: Boolean(
+      identificado.tentativaId &&
+        (!acessoLiberado ||
+          acesso.prazoConversao <= agora ||
+          complemento?.status === "VENCIDA" ||
+          complemento?.status === "CANCELADA"),
+    ),
+    solicitacao: { ...acesso.solicitacao, cobrancasAsaas: complemento ? [complemento] : [] },
+  }
 }
 
-async function reservarComplementoAulaAvulsa(alunoId: string, agora: Date) {
+async function reservarComplementoAulaAvulsa(alunoId: string, agora: Date, verificar = false) {
   return db.$transaction(async (tx) => {
-    const acessoIdentificado = await tx.acessoAulaAvulsa.findFirst({
-      where: { alunoId },
-      orderBy: { criadoEm: "desc" },
-      select: { id: true },
-    })
+    const acessoIdentificado = await identificarAcessoParaComplemento(tx, alunoId, agora)
     if (!acessoIdentificado) {
       return { ok: false as const, motivo: "Aula avulsa não encontrada para este aluno." }
     }
@@ -998,8 +1135,6 @@ async function reservarComplementoAulaAvulsa(alunoId: string, agora: Date) {
         aluno: {
           select: {
             id: true,
-            tipo: true,
-            planoId: true,
             usuario: { select: { id: true, nome: true, email: true } },
             cpf: true,
             telefone: true,
@@ -1008,6 +1143,7 @@ async function reservarComplementoAulaAvulsa(alunoId: string, agora: Date) {
         aula: {
           select: {
             inicio: true,
+            cancelada: true,
             turma: {
               select: {
                 modalidade: {
@@ -1031,23 +1167,59 @@ async function reservarComplementoAulaAvulsa(alunoId: string, agora: Date) {
         solicitacao: { include: { plano: true } },
       },
     })
-    if (!acesso || !["ATIVO", "USADO"].includes(acesso.status) || acesso.aluno.tipo !== "AVULSO") {
-      return { ok: false as const, motivo: "A mensalidade desta aula avulsa já foi fechada." }
+    if (!acesso) {
+      return { ok: false as const, motivo: "Aula avulsa não encontrada para este aluno." }
     }
     await tx.$queryRaw`SELECT "id" FROM "Aluno" WHERE "id" = ${alunoId} FOR UPDATE`
     const [alunoAtual, isencaoPendente] = await Promise.all([
-      tx.aluno.findUnique({ where: { id: alunoId }, select: { status: true } }),
+      tx.aluno.findUnique({
+        where: { id: alunoId },
+        select: { status: true, tipo: true, planoId: true },
+      }),
       tx.operacaoIsencaoTrancamento.findFirst({
         where: { alunoId, status: { in: ["PENDENTE", "PROCESSANDO"] } },
         select: { id: true },
       }),
     ])
-    if (!alunoAtual || alunoAtual.status === "TRANCADO" || isencaoPendente)
+    if (!alunoAtual || !alunoContaOperacionalmente(alunoAtual.status) || isencaoPendente)
       return { ok: false as const, motivo: "A matrícula está trancada ou em processo de isenção." }
-    if (acesso.aluno.planoId) {
+    if (alunoAtual.tipo !== "AVULSO" || alunoAtual.planoId) {
       return { ok: false as const, motivo: "O aluno já possui um plano mensal vinculado." }
     }
+    const acessoAtual = await identificarAcessoParaComplemento(tx, alunoId, agora)
+    if (acessoAtual?.id !== acesso.id) {
+      return {
+        ok: false as const,
+        motivo: "A aula disponível para o crédito mudou. Atualize a página.",
+      }
+    }
     const situacao = situacaoConversaoAulaAvulsa({ inicioAula: acesso.aula.inicio, agora })
+    const chaveAcesso = chaveCobrancasDoAcesso(acesso)
+    const existente = await tx.cobrancaMatriculaAsaas.findFirst({
+      where: acessoAtual.tentativaId
+        ? { id: acessoAtual.tentativaId }
+        : { ...chaveAcesso, finalidade: "COMPLEMENTO_MENSALIDADE" },
+      orderBy: ordemCobrancaPixMatricula,
+    })
+    if (
+      existente &&
+      acessoAtual.tentativaId &&
+      (situacao === "EXPIRADA" ||
+        acesso.prazoConversao <= agora ||
+        acesso.aula.cancelada ||
+        !["ATIVO", "USADO"].includes(acesso.status) ||
+        ["VENCIDA", "CANCELADA"].includes(existente.status))
+    ) {
+      return verificar
+        ? { ok: true as const, acesso, cobranca: existente, verificarAnterior: true }
+        : {
+            ok: false as const,
+            motivo: "Verifique o Pix anterior antes de gerar um novo complemento.",
+          }
+    }
+    if (!["ATIVO", "USADO"].includes(acesso.status) || acesso.aula.cancelada) {
+      return { ok: false as const, motivo: "Esta aula avulsa não está disponível para o crédito." }
+    }
     if (situacao === "AGUARDANDO_SEMANA") {
       return {
         ok: false as const,
@@ -1071,14 +1243,7 @@ async function reservarComplementoAulaAvulsa(alunoId: string, agora: Date) {
       return { ok: false as const, motivo: "O CPF do aluno é necessário para gerar o PIX." }
     }
 
-    const existente = await tx.cobrancaMatriculaAsaas.findFirst({
-      where: {
-        solicitacaoId: acesso.solicitacaoId,
-        finalidade: "COMPLEMENTO_MENSALIDADE",
-      },
-      orderBy: { geracao: "desc" },
-    })
-    if (existente) {
+    if (existente && !["CANCELADA", "RECUSADA", "ESTORNADA"].includes(existente.status)) {
       if (!existente.asaasPaymentId && ["CRIANDO", "ERRO"].includes(existente.status)) {
         if (existente.status === "CRIANDO" && reservaEmAndamento(existente.atualizadoEm)) {
           return { ok: false as const, motivo: "O pagamento está sendo preparado." }
@@ -1112,8 +1277,19 @@ async function reservarComplementoAulaAvulsa(alunoId: string, agora: Date) {
       return { ok: true as const, proprietaria: false as const, acesso, cobranca: existente }
     }
 
+    const competencia = chaveCompetencia(acesso.aula.inicio)
+    const mensalidade = await tx.mensalidade.findUnique({
+      where: { alunoId_competencia: { alunoId, competencia } },
+      select: { id: true },
+    })
+    if (mensalidade) {
+      return {
+        ok: false as const,
+        motivo: "Já existe uma mensalidade para esse mês. Procure a ECVO para usar o crédito.",
+      }
+    }
     const ultima = await tx.cobrancaMatriculaAsaas.findFirst({
-      where: { solicitacaoId: acesso.solicitacaoId },
+      where: chaveAcesso,
       orderBy: { geracao: "desc" },
       select: { geracao: true },
     })
@@ -1123,11 +1299,13 @@ async function reservarComplementoAulaAvulsa(alunoId: string, agora: Date) {
     })
     const cobranca = await tx.cobrancaMatriculaAsaas.create({
       data: {
-        solicitacaoId: acesso.solicitacaoId,
+        ...chaveAcesso,
         finalidade: "COMPLEMENTO_MENSALIDADE",
         geracao,
-        externalReference: `matricula:${acesso.solicitacaoId}:complemento:${geracao}`,
-        competencia: chaveCompetencia(acesso.aula.inicio),
+        externalReference: chaveAcesso.acessoAulaAvulsaId
+          ? `aula-avulsa:${chaveAcesso.acessoAulaAvulsaId}:complemento:${geracao}`
+          : `matricula:${acesso.solicitacaoId}:complemento:${geracao}`,
+        competencia,
         valor: acesso.valorComplemento,
         repasseSnapshot: repasseSnapshot as unknown as Prisma.InputJsonValue,
         vencimentoAsaas: new Date(acesso.prazoConversao.getTime() - 1),
@@ -1143,12 +1321,62 @@ async function reservarComplementoAulaAvulsa(alunoId: string, agora: Date) {
   })
 }
 
+async function conferirComplementoAnterior(
+  cobranca: CobrancaMatriculaAsaas,
+  aluno: { cpf: string | null; telefone: string | null; usuario: { nome: string; email: string } },
+) {
+  const conciliar = {
+    ok: false as const,
+    motivo: "Procure a ECVO para conciliar o Pix anterior antes de gerar outro complemento.",
+  }
+  if (cobranca.status === "CRIANDO" && reservaEmAndamento(cobranca.atualizadoEm)) {
+    return { ok: false as const, motivo: "O Pix anterior está sendo processado. Tente novamente." }
+  }
+  try {
+    const pagamentos = cobranca.asaasPaymentId
+      ? [await obterCobrancaAsaas(cobranca.asaasPaymentId)]
+      : (await listarCobrancasAsaas({ externalReference: cobranca.externalReference, limit: 2 }))
+          .data
+    if (pagamentos.length !== 1) return conciliar
+    const remota = pagamentos[0]
+    if (!["RECEIVED", "DELETED", "REFUNDED"].includes(remota.status)) return conciliar
+
+    const clienteId =
+      cobranca.asaasCustomerId ??
+      (aluno.cpf
+        ? (
+            await garantirClienteAsaas({
+              solicitacaoId: cobranca.solicitacaoId,
+              nome: aluno.usuario.nome,
+              email: aluno.usuario.email,
+              cpf: aluno.cpf,
+              telefone: aluno.telefone,
+            })
+          ).id
+        : null)
+    if (!clienteId || remota.customer !== clienteId || divergenciaWebhook(cobranca, remota)) {
+      return conciliar
+    }
+    if (remota.status === "RECEIVED" && !interpretarDataAsaas(remota.paymentDate)) return conciliar
+    return { ok: true as const, cobranca: await persistirCobranca(cobranca.id, clienteId, remota) }
+  } catch {
+    return conciliar
+  }
+}
+
 export async function gerarCobrancaComplementoAulaAvulsaAsaas(
   alunoId: string,
   opcoes: { verificar?: boolean; agora?: Date } = {},
 ) {
-  const reserva = await reservarComplementoAulaAvulsa(alunoId, opcoes.agora ?? new Date())
+  const reserva = await reservarComplementoAulaAvulsa(
+    alunoId,
+    opcoes.agora ?? new Date(),
+    opcoes.verificar,
+  )
   if (!reserva.ok) return reserva
+  if ("verificarAnterior" in reserva && reserva.verificarAnterior) {
+    return conferirComplementoAnterior(reserva.cobranca, reserva.acesso.aluno)
+  }
   if (
     (reserva.cobranca.status === "RECEBIDA" && reserva.cobranca.mensalidadeId) ||
     (!opcoes.verificar && pixCobrancaMatriculaDisponivel(reserva.cobranca))
@@ -1244,6 +1472,7 @@ async function reservarReemissao(tokenAcompanhamento: string, familiaId?: string
     const cobranca = await tx.cobrancaMatriculaAsaas.findFirst({
       where: {
         solicitacaoId: solicitacao.id,
+        acessoAulaAvulsaId: null,
         finalidade: finalidadeInicial(solicitacao.tipoPagamento),
       },
       orderBy: { geracao: "desc" },
@@ -1308,7 +1537,7 @@ async function criarNovaGeracaoAposEncerramento(params: {
       return { ok: false as const, motivo: "O pagamento já foi recebido pelo Asaas." }
     }
     const ultima = await tx.cobrancaMatriculaAsaas.findFirst({
-      where: { solicitacaoId: solicitacao.id },
+      where: { solicitacaoId: solicitacao.id, acessoAulaAvulsaId: null },
       orderBy: { geracao: "desc" },
     })
     if (ultima?.id !== atual.id) {
@@ -1508,6 +1737,157 @@ async function reemitirCobrancaMatriculaInterna(tokenAcompanhamento: string, fam
   }
 }
 
+type CobrancaRecompra = Awaited<ReturnType<typeof criarCobrancaRecompra>>
+
+async function substituirPixRecompra(cobranca: CobrancaRecompra, remota: CobrancaRemotaAsaas) {
+  if (cobranca.status === "CANCELANDO" && reservaEmAndamento(cobranca.atualizadoEm)) {
+    throw new Error("O Pix está sendo atualizado. Tente novamente em instantes.")
+  }
+  const reserva = await db.cobrancaMatriculaAsaas.updateMany({
+    where: {
+      id: cobranca.id,
+      atualizadoEm: cobranca.atualizadoEm,
+      status: { notIn: ["RECEBIDA", "ESTORNADA"] },
+    },
+    data: { status: "CANCELANDO", ativa: true, pixCopiaECola: null, qrCodeExpiraEm: null },
+  })
+  if (!reserva.count)
+    throw new Error("A cobrança mudou de status. Verifique o pagamento novamente.")
+  try {
+    if (remota.status !== "DELETED") {
+      const exclusao = await excluirCobrancaAsaas(remota.id)
+      if (!exclusao.deleted || exclusao.id !== remota.id) {
+        throw new Error("O Asaas não confirmou o cancelamento da cobrança anterior.")
+      }
+    }
+    return await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "CobrancaMatriculaAsaas" WHERE "id" = ${cobranca.id} FOR UPDATE`
+      const atual = await tx.cobrancaMatriculaAsaas.findUniqueOrThrow({
+        where: { id: cobranca.id },
+      })
+      if (!atual.acessoAulaAvulsaId || !["CANCELANDO", "CANCELADA"].includes(atual.status)) {
+        throw new Error("A cobrança mudou de status. Verifique o pagamento novamente.")
+      }
+      const jaSubstituida = await tx.cobrancaMatriculaAsaas.findFirst({
+        where: { acessoAulaAvulsaId: atual.acessoAulaAvulsaId, geracao: { gt: atual.geracao } },
+        select: { id: true },
+      })
+      if (jaSubstituida) throw new Error("Já existe outra cobrança para esta aula.")
+      await tx.cobrancaMatriculaAsaas.update({
+        where: { id: atual.id },
+        data: { status: "CANCELADA", ativa: false, statusAsaas: "DELETED", ultimoErro: null },
+      })
+      const nova = await criarCobrancaRecompra(
+        tx,
+        { id: atual.acessoAulaAvulsaId, solicitacaoId: atual.solicitacaoId },
+        atual.geracao + 1,
+        remota.customer,
+        new Date(),
+      )
+      await registrarLog(
+        {
+          autorId: null,
+          acao: "PAGAMENTO",
+          entidade: "CobrancaMatriculaAsaas",
+          entidadeId: atual.id,
+          valorNovo: { status: "CANCELADA", novaCobrancaId: nova.id },
+        },
+        tx,
+      )
+      return nova
+    })
+  } catch (erro) {
+    await db.cobrancaMatriculaAsaas.updateMany({
+      where: { id: cobranca.id, status: "CANCELANDO" },
+      data: { status: "ERRO", ativa: false },
+    })
+    throw erro
+  }
+}
+
+export async function gerarPixRecompraAulaAvulsa(pedido: PedidoRecompra) {
+  const reserva = await reservarPixRecompra(pedido)
+  if (!reserva.ok) return reserva
+  let { cobranca } = reserva
+  if (["RECEBIDA", "ESTORNADA"].includes(cobranca.status)) return { ok: true as const }
+  if (!pedido.verificar && reserva.podeEmitir && pixCobrancaMatriculaDisponivel(cobranca)) {
+    return { ok: true as const }
+  }
+  try {
+    const { cadastro } = reserva
+    let remota: CobrancaRemotaAsaas | undefined
+    if (cobranca.asaasPaymentId) {
+      remota = await obterCobrancaAsaas(cobranca.asaasPaymentId)
+    } else if (reserva.existente) {
+      // Uma resposta perdida pode esconder um pagamento criado com a mesma referência.
+      const { data } = await listarCobrancasAsaas({
+        externalReference: cobranca.externalReference,
+        limit: 2,
+      })
+      if (data.length > 1) throw new Error("Há mais de um Pix para esta compra. Procure a equipe.")
+      remota = data[0]
+    }
+    if (remota) {
+      const divergencia = divergenciaWebhook(cobranca, remota)
+      if (divergencia) throw new Error(divergencia)
+      const anterior = await persistirCobranca(cobranca.id, remota.customer, remota)
+      const podeSubstituir =
+        ["DELETED", "OVERDUE"].includes(remota.status) ||
+        (remota.status === "PENDING" && !pixCobrancaMatriculaDisponivel(anterior))
+      if (
+        pedido.verificar ||
+        !reserva.podeEmitir ||
+        !podeSubstituir ||
+        ["RECEBIDA", "ESTORNADA"].includes(anterior.status) ||
+        anterior.statusAsaas === "CONFIRMED" ||
+        anterior.estornoParcialPendenteEm
+      ) {
+        return { ok: true as const }
+      }
+      cobranca = await substituirPixRecompra(anterior, remota)
+    } else if (reserva.existente) {
+      if (!reserva.podeEmitir || pedido.verificar) {
+        return { ok: false as const, motivo: "Ainda não há pagamento disponível para verificar." }
+      }
+      if (cobranca.status === "CRIANDO" && reservaEmAndamento(cobranca.atualizadoEm)) {
+        return {
+          ok: false as const,
+          motivo: "O Pix está sendo preparado. Tente novamente em instantes.",
+        }
+      }
+      const retomada = await db.cobrancaMatriculaAsaas.updateMany({
+        where: { id: cobranca.id, atualizadoEm: cobranca.atualizadoEm, asaasPaymentId: null },
+        data: { status: "CRIANDO", ativa: true, ultimoErro: null },
+      })
+      if (!retomada.count) return { ok: false as const, motivo: "Verifique o Pix novamente." }
+    }
+    const customerId =
+      cobranca.asaasCustomerId ??
+      (await garantirClienteAsaas({ ...cadastro, solicitacaoId: cadastro.id, cpf: cadastro.cpf! }))
+        .id
+    // Persiste o cliente antes de criar a cobrança para validar webhooks imediatos.
+    await db.cobrancaMatriculaAsaas.updateMany({
+      where: { id: cobranca.id, asaasCustomerId: null },
+      data: { asaasCustomerId: customerId },
+    })
+    const nova = await criarOuRecuperarCobranca({
+      customerId,
+      externalReference: cobranca.externalReference,
+      valor: Number(cobranca.valor),
+      vencimento: cobranca.vencimentoAsaas,
+      descricao: "Aula avulsa ECVO",
+    })
+    const divergencia = divergenciaWebhook(cobranca, nova)
+    if (divergencia) throw new Error(divergencia)
+    await persistirCobranca(cobranca.id, customerId, nova)
+    return { ok: true as const }
+  } catch (erro) {
+    const motivo = mensagemErroAsaasSegura(erro)
+    console.error("[recompra-aula-avulsa] falha no Pix", { cobrancaId: cobranca.id, motivo })
+    return { ok: false as const, motivo }
+  }
+}
+
 function divergenciaWebhook(
   cobranca: {
     asaasPaymentId: string | null
@@ -1563,26 +1943,39 @@ async function concluirConversaoAulaAvulsa(
     where: { id: params.cobrancaId },
     include: {
       solicitacao: {
-        include: {
+        select: {
           plano: true,
-          aluno: { select: { id: true, usuarioId: true, tipo: true, planoId: true } },
-          acessoAulaAvulsa: {
-            include: {
-              aula: { select: { inicio: true, turma: { select: { modalidadeId: true } } } },
-            },
-          },
+          alunoId: true,
+          aulaAvulsaId: true,
         },
       },
     },
   })
   if (cobranca?.finalidade !== "COMPLEMENTO_MENSALIDADE") return
-  const { solicitacao } = cobranca
-  const acesso = solicitacao.acessoAulaAvulsa
-  const aluno = solicitacao.aluno
-  const plano = solicitacao.plano
-  if (!acesso || !aluno || !plano) {
+  const { alunoId, aulaAvulsaId, plano } = cobranca.solicitacao
+  const destino = cobranca.acessoAulaAvulsaId
+    ? { id: cobranca.acessoAulaAvulsaId }
+    : alunoId && aulaAvulsaId
+      ? { alunoId_aulaId: { alunoId, aulaId: aulaAvulsaId } }
+      : null
+  const acesso = destino
+    ? await tx.acessoAulaAvulsa.findUnique({
+        where: destino,
+        include: {
+          aluno: { select: { id: true, usuarioId: true } },
+          aula: { select: { inicio: true, turma: { select: { modalidadeId: true } } } },
+        },
+      })
+    : null
+  if (
+    !acesso ||
+    !plano ||
+    acesso.solicitacaoId !== cobranca.solicitacaoId ||
+    acesso.alunoId !== alunoId
+  ) {
     throw new Error("Dados da conversão da aula avulsa estão incompletos.")
   }
+  const aluno = acesso.aluno
 
   await tx.$queryRaw`SELECT "id" FROM "AcessoAulaAvulsa" WHERE "id" = ${acesso.id} FOR UPDATE`
   await tx.$queryRaw`SELECT "id" FROM "Aluno" WHERE "id" = ${aluno.id} FOR UPDATE`
@@ -1743,8 +2136,19 @@ async function tratarEstornoAulaAvulsa(
   tx: Prisma.TransactionClient,
   params: { solicitacaoId: string; eventoId: string },
 ) {
+  const identificado = await tx.acessoAulaAvulsa.findFirst({
+    where: {
+      solicitacaoId: params.solicitacaoId,
+      aula: { solicitacaoMatriculas: { some: { id: params.solicitacaoId } } },
+    },
+    select: { id: true, aulaId: true, alunoId: true },
+  })
+  if (!identificado) return
+  await tx.$queryRaw`SELECT "id" FROM "Aula" WHERE "id" = ${identificado.aulaId} FOR UPDATE`
+  await tx.$queryRaw`SELECT "id" FROM "AcessoAulaAvulsa" WHERE "id" = ${identificado.id} FOR UPDATE`
+  await tx.$queryRaw`SELECT "id" FROM "Aluno" WHERE "id" = ${identificado.alunoId} FOR UPDATE`
   const acesso = await tx.acessoAulaAvulsa.findUnique({
-    where: { solicitacaoId: params.solicitacaoId },
+    where: { id: identificado.id },
     include: { aluno: { select: { id: true, usuarioId: true } } },
   })
   if (!acesso || acesso.status === "CANCELADO") return
@@ -1783,8 +2187,19 @@ async function tratarEstornoAulaAvulsa(
       data: { status: "CANCELADO_GESTOR", canceladoEm: new Date() },
     })
   }
-  await tx.aluno.update({
-    where: { id: acesso.alunoId },
+  const alterados = await tx.aluno.updateMany({
+    where: {
+      id: acesso.alunoId,
+      tipo: "AVULSO",
+      planoId: null,
+      acessosAulaAvulsa: {
+        none: {
+          id: { not: acesso.id },
+          status: { in: ["ATIVO", "USADO", "PENDENTE_PAGAMENTO"] },
+          prazoConversao: { gt: new Date() },
+        },
+      },
+    },
     data: { status: consumido ? "INADIMPLENTE" : "CANCELADO" },
   })
   await criarNotificacao(tx, {
@@ -1804,7 +2219,7 @@ async function tratarEstornoAulaAvulsa(
       valorAntigo: { status: acesso.status },
       valorNovo: {
         status: "CANCELADO",
-        alunoStatus: consumido ? "INADIMPLENTE" : "CANCELADO",
+        ...(alterados.count ? { alunoStatus: consumido ? "INADIMPLENTE" : "CANCELADO" } : {}),
       },
       justificativa: `Estorno integral confirmado pelo evento Asaas ${params.eventoId}.`,
     },
@@ -1812,11 +2227,105 @@ async function tratarEstornoAulaAvulsa(
   )
 }
 
+async function sincronizarCobrancaRecompra(
+  tx: Prisma.TransactionClient,
+  anterior: CobrancaMatriculaAsaas,
+  params: {
+    acessoId: string
+    asaasPaymentId: string
+    status: StatusCobrancaAsaas
+    statusAsaas: string | null
+    recebidaEm: Date | null
+    pixCopiaECola?: string | null
+    qrCodeExpiraEm?: Date | null
+    invoiceUrl?: string | null
+    ultimoEventoAsaas?: string
+    ultimoErro?: string | null
+  },
+) {
+  const { status, statusAsaas } = params
+  const recebida = status === "RECEBIDA"
+  const estornoIntegral = status === "ESTORNADA"
+  const estornoParcial = statusAsaas === "PARTIALLY_REFUNDED"
+  if (
+    anterior.status === "ESTORNADA" ||
+    (anterior.estornoParcialPendenteEm && !estornoIntegral) ||
+    (anterior.status === "RECEBIDA" && !estornoIntegral && !estornoParcial) ||
+    (statusAsaas === "PENDING" &&
+      (anterior.statusAsaas === "CONFIRMED" ||
+        ["CANCELANDO", "CANCELADA"].includes(anterior.status)))
+  ) {
+    return { cobranca: anterior, notificacoes: [] }
+  }
+  if (recebida && !params.recebidaEm) {
+    throw new Error("Data do recebimento da aula avulsa ausente ou inválida.")
+  }
+  const ativa = anterior.ativa && status === "PENDENTE"
+  const pixDisponivel = ativa && statusAsaas === "PENDING"
+  const cobranca = await tx.cobrancaMatriculaAsaas.update({
+    where: { id: anterior.id },
+    data: {
+      status: estornoParcial && anterior.status === "RECEBIDA" ? "RECEBIDA" : status,
+      statusAsaas,
+      asaasPaymentId: params.asaasPaymentId,
+      ativa,
+      pixCopiaECola: pixDisponivel ? params.pixCopiaECola : null,
+      qrCodeExpiraEm: pixDisponivel ? params.qrCodeExpiraEm : null,
+      invoiceUrl: params.invoiceUrl,
+      ultimoEventoAsaas: params.ultimoEventoAsaas,
+      ultimoErro: estornoParcial
+        ? "Estorno parcial recebido. Conciliação manual necessária."
+        : (params.ultimoErro ?? null),
+      estornoParcialPendenteEm: estornoParcial ? new Date() : estornoIntegral ? null : undefined,
+      taxaAsaas: recebida
+        ? (anterior.taxaAsaas ?? calcularTaxaAsaas(Number(anterior.valor)))
+        : undefined,
+      recebidaEmAsaas: recebida ? params.recebidaEm : undefined,
+    },
+  })
+  if (anterior.status !== cobranca.status || estornoParcial) {
+    await registrarLog(
+      {
+        autorId: null,
+        acao: "PAGAMENTO",
+        entidade: "CobrancaMatriculaAsaas",
+        entidadeId: cobranca.id,
+        valorAntigo: { status: anterior.status },
+        valorNovo: { status: cobranca.status, statusAsaas, acessoAulaAvulsaId: params.acessoId },
+        justificativa:
+          params.ultimoEventoAsaas ?? "Conferência de pagamento da aula avulsa no Asaas.",
+      },
+      tx,
+    )
+  }
+  if (recebida && params.recebidaEm) {
+    const notificacoes = await concluirRecompraAulaAvulsa(tx, {
+      acessoId: params.acessoId,
+      cobrancaId: cobranca.id,
+      recebidaEm: params.recebidaEm,
+    })
+    return {
+      cobranca: await tx.cobrancaMatriculaAsaas.findUniqueOrThrow({ where: { id: cobranca.id } }),
+      notificacoes,
+    }
+  }
+  const notificacoes =
+    estornoIntegral || estornoParcial
+      ? await tratarEstornoRecompraAulaAvulsa(tx, {
+          acessoId: params.acessoId,
+          cobrancaId: cobranca.id,
+          parcial: estornoParcial,
+        })
+      : []
+  return { cobranca, notificacoes }
+}
+
 export async function aplicarWebhookPagamentoMatricula(
   tx: Prisma.TransactionClient,
   cobranca: {
     id: string
     solicitacaoId: string
+    acessoAulaAvulsaId?: string | null
     status: StatusCobrancaAsaas
     asaasPaymentId: string | null
     asaasCustomerId: string | null
@@ -1832,6 +2341,34 @@ export async function aplicarWebhookPagamentoMatricula(
   if (!webhook.payment) return { ok: true as const, duplicado: false as const }
   const divergencia = divergenciaWebhook(cobranca, webhook.payment)
   if (divergencia) return { ok: false as const, duplicado: false as const, motivo: divergencia }
+
+  if (cobranca.finalidade === "AULA_AVULSA" && cobranca.acessoAulaAvulsaId) {
+    if (cobranca.asaasCustomerId !== webhook.payment.customer) {
+      return { ok: false as const, duplicado: false as const, motivo: "Cliente Asaas divergente." }
+    }
+    const status = statusMatriculaPorEvento(webhook.event)
+    if (!status) return { ok: true as const, duplicado: false as const }
+    const recebidaEm = interpretarDataAsaas(webhook.payment.paymentDate ?? webhook.dateCreated)
+    if (status === "RECEBIDA" && !recebidaEm) {
+      return {
+        ok: false as const,
+        duplicado: false as const,
+        motivo: "Data do recebimento da aula avulsa ausente ou inválida.",
+      }
+    }
+    const anterior = await tx.cobrancaMatriculaAsaas.findUniqueOrThrow({
+      where: { id: cobranca.id },
+    })
+    const { notificacoes } = await sincronizarCobrancaRecompra(tx, anterior, {
+      acessoId: cobranca.acessoAulaAvulsaId,
+      asaasPaymentId: webhook.payment.id,
+      status,
+      statusAsaas: webhook.event.replace("PAYMENT_", ""),
+      recebidaEm,
+      ultimoEventoAsaas: webhook.event,
+    })
+    return { ok: true as const, duplicado: false as const, notificacoes }
+  }
 
   // Uma cobrança encerrada localmente pode vencer no Asaas enquanto o encerramento remoto
   // ainda está pendente. O vencimento não deve desfazer a conciliação administrativa.
@@ -1888,6 +2425,7 @@ export async function aplicarWebhookPagamentoMatricula(
     ? await tx.cobrancaMatriculaAsaas.findFirst({
         where: {
           solicitacaoId: cobranca.solicitacaoId,
+          acessoAulaAvulsaId: cobranca.acessoAulaAvulsaId ?? null,
           id: { not: cobranca.id },
           ativa: true,
         },

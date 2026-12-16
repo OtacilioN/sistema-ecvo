@@ -42,6 +42,9 @@ Fonte de verdade: `prisma/schema.prisma`. Este documento explica as decisões e 
   conversão termina na segunda-feira seguinte às 00:00 em `America/Sao_Paulo`. O webhook recebido do
   complemento muda o aluno para mensalista e materializa uma `Mensalidade` paga de R$ 100,00; a
   `CobrancaAsaas.valorCobrado` registra que a cobrança remota correspondente foi de R$ 80,00.
+  Nas recompras, a solicitação original continua ligada ao aluno. Cada nova ocorrência tem seu
+  próprio `AcessoAulaAvulsa`, criado em `PENDENTE_PAGAMENTO`. As tentativas de Pix apontam para esse
+  acesso. A confirmação grava a cobrança que quitou a ocorrência, usada também na conciliação de estornos.
 - **Notificação de matrícula**: cada solicitação criada e cada aprovação concluída cria uma `Notificacao`
   do tipo `MATRICULA` para cada gestor ativo; o serviço de notificações tenta entregar o mesmo conteúdo
   por Web Push às inscrições ativas de cada destinatário.
@@ -84,8 +87,9 @@ erDiagram
   Mensalidade ||--o{ CobrancaAsaas : "tentativas"
   SolicitacaoMatricula ||--o{ SolicitacaoMatriculaModalidade : "seleciona"
   Modalidade ||--o{ SolicitacaoMatriculaModalidade : "pretendida"
-  SolicitacaoMatricula ||--o{ CobrancaMatriculaAsaas : "cobra antes da aprovação"
-  SolicitacaoMatricula ||--o| AcessoAulaAvulsa : "libera aula paga"
+  SolicitacaoMatricula ||--o{ CobrancaMatriculaAsaas : "cobranças do cadastro"
+  SolicitacaoMatricula ||--o{ AcessoAulaAvulsa : "aulas do aluno"
+  AcessoAulaAvulsa o|--o{ CobrancaMatriculaAsaas : "tentativas da recompra"
   Aula ||--o{ AcessoAulaAvulsa : "restringe acesso"
   Plano ||--o{ SolicitacaoMatricula : "aplicado"
 

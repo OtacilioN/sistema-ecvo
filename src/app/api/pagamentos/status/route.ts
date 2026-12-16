@@ -8,6 +8,7 @@ import {
   selecaoStatusCobrancaPix,
   versaoStatusPix,
 } from "@/lib/financeiro/status-pix"
+import { obterConversaoAulaAvulsa } from "@/lib/services/pagamento-matricula.service"
 
 export const dynamic = "force-dynamic"
 
@@ -21,6 +22,7 @@ const consultaSchema = z.discriminatedUnion("tipo", [
 ])
 
 const ultimaCobranca = {
+  where: { acessoAulaAvulsaId: null },
   orderBy: ordemCobrancaPixMatricula,
   take: 1,
   select: selecaoStatusCobrancaPix,
@@ -71,30 +73,14 @@ async function versaoFamilia(tokenAcompanhamento: string) {
 }
 
 async function versaoComplemento(alunoId: string) {
-  const acesso = await db.acessoAulaAvulsa.findFirst({
-    where: { alunoId },
-    orderBy: { criadoEm: "desc" },
-    select: {
-      aula: { select: { inicio: true } },
-      solicitacao: {
-        select: {
-          cobrancasAsaas: {
-            where: { finalidade: "COMPLEMENTO_MENSALIDADE" },
-            orderBy: { geracao: "desc" },
-            take: 1,
-            select: selecaoStatusCobrancaPix,
-          },
-        },
-      },
-    },
-  })
-  if (!acesso) return null
   const agora = new Date()
+  const acesso = await obterConversaoAulaAvulsa(alunoId, agora)
+  if (!acesso) return null
   const cobranca = acesso.solicitacao.cobrancasAsaas[0] ?? null
   return versaoStatusPix(
     situacaoConversaoAulaAvulsa({ inicioAula: acesso.aula.inicio, agora }),
     cobranca,
-    cobranca ? pixCobrancaMatriculaDisponivel(cobranca, agora) : false,
+    cobranca && !acesso.verificarAnterior ? pixCobrancaMatriculaDisponivel(cobranca, agora) : false,
   )
 }
 

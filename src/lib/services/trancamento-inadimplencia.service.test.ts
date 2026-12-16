@@ -140,6 +140,25 @@ describe("trancamento automático por inadimplência superior a sete dias", () =
     expect(await trancarAlunosInadimplentes({ agora })).toMatchObject({ trancados: 0 })
   })
 
+  it("exclui a mensalidade opcional de reativação de avulso sem plano nas duas consultas", async () => {
+    const cobrancaObrigatoria = [
+      { reativacaoMatricula: false },
+      { aluno: { NOT: { tipo: "AVULSO", planoId: null } } },
+    ]
+    await trancarAlunosInadimplentes({ agora })
+
+    expect(mocks.candidatos).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          mensalidades: { some: expect.objectContaining({ OR: cobrancaObrigatoria }) },
+        }),
+      }),
+    )
+    expect(mocks.tx.mensalidade.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ OR: cobrancaObrigatoria }) }),
+    )
+  })
+
   it("no acesso individual consulta e altera somente o aluno solicitado", async () => {
     expect(await trancarAlunosInadimplentes({ alunoId: "outro-aluno", agora })).toMatchObject({
       trancados: 0,

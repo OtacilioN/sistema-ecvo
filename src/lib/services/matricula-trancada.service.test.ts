@@ -100,7 +100,18 @@ describe("trancamento de avulso vencido", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           prazoConversao: { lte: limite },
-          aluno: { tipo: "AVULSO", planoId: null, status: { in: ["ATIVO", "INADIMPLENTE"] } },
+          aluno: {
+            tipo: "AVULSO",
+            planoId: null,
+            status: { in: ["ATIVO", "INADIMPLENTE"] },
+            acessosAulaAvulsa: {
+              none: {
+                status: { in: ["ATIVO", "USADO"] },
+                prazoConversao: { gt: limite },
+                aula: { cancelada: false },
+              },
+            },
+          },
         }),
       }),
     )
@@ -123,6 +134,11 @@ describe("trancamento de avulso vencido", () => {
           tipo: "AVULSO",
           planoId: null,
           acessosAulaAvulsa: {
+            none: {
+              status: { in: ["ATIVO", "USADO"] },
+              prazoConversao: { gt: agora },
+              aula: { cancelada: false },
+            },
             some: {
               id: "acesso-1",
               status: { in: ["ATIVO", "USADO"] },
@@ -249,6 +265,21 @@ describe("preparação da mensalidade de reativação", () => {
 
 describe("recebimento da reativação", () => {
   const tx = mocks.tx as unknown as Prisma.TransactionClient
+  it("ativa o plano escolhido quando o mesmo avulso já voltou para outra aula paga", async () => {
+    mocks.tx.aluno.findUnique.mockResolvedValue({ ...aluno, status: "ATIVO" })
+
+    await efetivarReativacaoMatricula(tx, mensalidade, agora)
+
+    expect(mocks.tx.aluno.update).toHaveBeenCalledWith({
+      where: { id: aluno.id },
+      data: expect.objectContaining({ status: "ATIVO", tipo: "MENSALISTA", planoId: plano.id }),
+    })
+    expect(mocks.registrarLog).toHaveBeenCalledWith(
+      expect.objectContaining({ valorAntigo: { status: "ATIVO", tipo: "AVULSO", planoId: null } }),
+      tx,
+    )
+  })
+
   it.each([
     29, 30, 31,
   ])("reativa sem plano recebido dia %i com vencimento no mês seguinte", async (dia) => {

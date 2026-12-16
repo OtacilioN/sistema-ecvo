@@ -1,9 +1,12 @@
-import { CalendarCheck, CalendarClock, CalendarX, Clock, MapPin } from "lucide-react"
+import { CalendarCheck, CalendarClock, CalendarPlus, CalendarX, Clock, MapPin } from "lucide-react"
+import Link from "next/link"
 import { AvisoCpfPendente } from "@/components/aviso-cpf-pendente"
 import { LembreteAtivarNotificacoes } from "@/components/lembrete-ativar-notificacoes"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { alunoContaOperacionalmente } from "@/lib/alunos/status"
+import { ROTA_COMPRA_AULA_AVULSA } from "@/lib/aula-avulsa"
 import { exigirAluno } from "@/lib/auth/dal"
 import { db } from "@/lib/db"
 import { podeMarcarComparecimento } from "@/lib/services/comparecimento.service"
@@ -197,6 +200,14 @@ export default async function AlunoAgenda() {
           </div>
         </div>
       </div>
+
+      {aluno?.status === "ATIVO" && acessoAvulsoControlado && !aluno.planoId && (
+        <Button asChild>
+          <Link href={ROTA_COMPRA_AULA_AVULSA}>
+            <CalendarPlus className="size-4" /> Comprar aula avulsa
+          </Link>
+        </Button>
+      )}
 
       {aluno && <AvisoCpfPendente cpf={aluno.cpf} responsavel={aluno.responsavel} />}
 

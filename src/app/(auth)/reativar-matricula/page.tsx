@@ -2,19 +2,30 @@ import Link from "next/link"
 import { redirect } from "next/navigation"
 import QRCode from "qrcode"
 import { sair } from "@/app/actions/auth"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { ROTA_COMPRA_AULA_AVULSA, VALOR_AULA_AVULSA } from "@/lib/aula-avulsa"
 import { exigirAlunoTrancado } from "@/lib/auth/dal"
 import { ROTA_PARTICIPACAO_CHAMADA_FOTO } from "@/lib/chamada-foto"
 import { db } from "@/lib/db"
+import { obterCadastroRecompraAulaAvulsa } from "@/lib/services/aula-avulsa-compra.service"
 import { emitirPixReativacao } from "@/lib/services/pix-reativacao.service"
 import { formatarBRL } from "@/lib/utils/formato"
 import { PagamentoReativacao } from "./pagamento-reativacao"
 
 export const dynamic = "force-dynamic"
 
-export default async function Page() {
+export default async function Page({
+  searchParams,
+}: {
+  searchParams?: Promise<{ opcao?: string }>
+} = {}) {
   const { alunoId, usuario } = await exigirAlunoTrancado()
-  const cobranca = await emitirPixReativacao({ alunoId, autorId: usuario.id })
+  const cadastroAvulso = await obterCadastroRecompraAulaAvulsa(alunoId)
+  const escolherForma = Boolean(cadastroAvulso && (await searchParams)?.opcao !== "mensalidade")
+  const cobranca = escolherForma
+    ? null
+    : await emitirPixReativacao({ alunoId, autorId: usuario.id })
   // A conciliação pode ter reativado o aluno durante a recuperação do PIX.
   const aluno = await db.aluno.findUnique({
     where: { id: alunoId },
@@ -22,10 +33,10 @@ export default async function Page() {
   })
   if (aluno?.status === "ATIVO" || aluno?.status === "INADIMPLENTE") redirect("/aluno")
 
-  const erro = cobranca.ok ? undefined : cobranca.motivo
-  const qrExpiraEmMs = cobranca.ok ? cobranca.qrCodeExpiraEm?.getTime() : undefined
+  const erro = cobranca && !cobranca.ok ? cobranca.motivo : undefined
+  const qrExpiraEmMs = cobranca?.ok ? cobranca.qrCodeExpiraEm?.getTime() : undefined
   const pixCopiaECola =
-    cobranca.ok && qrExpiraEmMs && qrExpiraEmMs > Date.now() ? cobranca.pixCopiaECola : null
+    cobranca?.ok && qrExpiraEmMs && qrExpiraEmMs > Date.now() ? cobranca.pixCopiaECola : null
   const qrCodeDataUrl = pixCopiaECola ? await QRCode.toDataURL(pixCopiaECola, { margin: 1 }) : null
 
   return (
@@ -35,10 +46,26 @@ export default async function Page() {
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm text-muted-foreground">
-          {usuario.nome}, sua matrícula está trancada. Para reativar seu acesso, é necessário pagar
-          a mensalidade.
+          {usuario.nome}, sua matrícula está trancada.{" "}
+          {escolherForma
+            ? "Escolha uma aula avulsa para voltar a treinar ou contrate o plano mensal."
+            : "Pague a mensalidade para reativar seu acesso ao plano mensal."}
         </p>
-        {cobranca.ok && (
+        {escolherForma && (
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <Link href={ROTA_COMPRA_AULA_AVULSA}>
+                Comprar aula avulsa de {formatarBRL(VALOR_AULA_AVULSA)}
+              </Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/reativar-matricula?opcao=mensalidade" prefetch={false}>
+                Ver pagamento da mensalidade
+              </Link>
+            </Button>
+          </div>
+        )}
+        {cobranca?.ok && (
           <div className="rounded-lg bg-muted p-4">
             <p className="font-semibold">Mensalidade: {formatarBRL(cobranca.valor)}</p>
             <p className="text-sm text-muted-foreground">{cobranca.nomePlano}</p>
@@ -53,17 +80,27 @@ export default async function Page() {
             {erro}
           </p>
         )}
-        <PagamentoReativacao
-          mensalidadeId={
-            cobranca.ok && cobranca.tipo === "MENSAL" ? cobranca.mensalidadeId : undefined
-          }
-          cobrancaReativacaoId={
-            cobranca.ok && cobranca.tipo === "AVULSA" ? cobranca.cobrancaReativacaoId : undefined
-          }
-          pixCopiaECola={pixCopiaECola}
-          qrCodeDataUrl={qrCodeDataUrl}
-          qrExpiraEmMs={pixCopiaECola ? qrExpiraEmMs : undefined}
-        />
+        {cobranca && (
+          <PagamentoReativacao
+            mensalidadeId={
+              cobranca.ok && cobranca.tipo === "MENSAL" ? cobranca.mensalidadeId : undefined
+            }
+            cobrancaReativacaoId={
+              cobranca.ok && cobranca.tipo === "AVULSA" ? cobranca.cobrancaReativacaoId : undefined
+            }
+            pixCopiaECola={pixCopiaECola}
+            qrCodeDataUrl={qrCodeDataUrl}
+            qrExpiraEmMs={pixCopiaECola ? qrExpiraEmMs : undefined}
+          />
+        )}
+        {cadastroAvulso && !escolherForma && (
+          <Link
+            href="/reativar-matricula"
+            className="inline-block text-sm text-primary hover:underline"
+          >
+            Voltar às opções de reativação
+          </Link>
+        )}
         {aluno?.referenciaChamadaFoto && (
           <Link
             href={ROTA_PARTICIPACAO_CHAMADA_FOTO}

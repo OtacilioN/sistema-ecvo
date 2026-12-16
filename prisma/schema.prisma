@@ -149,6 +149,7 @@ enum FinalidadeCobrancaMatriculaAsaas {
 }
 
 enum StatusAcessoAulaAvulsa {
+  PENDENTE_PAGAMENTO
   ATIVO
   USADO
   CONVERTIDO
@@ -840,7 +841,7 @@ model SolicitacaoMatricula {
   analisadoEm             DateTime?
   justificativa           String?
   cobrancasAsaas          CobrancaMatriculaAsaas[]
-  acessoAulaAvulsa        AcessoAulaAvulsa?
+  acessosAulaAvulsa       AcessoAulaAvulsa[]
   criadoEm                DateTime                         @default(now())
   atualizadoEm            DateTime                         @updatedAt
 
@@ -892,6 +893,9 @@ model CobrancaMatriculaAsaas {
   id                       String                           @id @default(cuid())
   solicitacao              SolicitacaoMatricula             @relation(fields: [solicitacaoId], references: [id], onDelete: Cascade)
   solicitacaoId            String
+  acessoAulaAvulsa         AcessoAulaAvulsa?                 @relation("CobrancasAcessoAulaAvulsa", fields: [acessoAulaAvulsaId], references: [id], onDelete: Restrict)
+  acessoAulaAvulsaId       String?
+  acessoQuitado           AcessoAulaAvulsa?                 @relation("QuitacaoAcessoAulaAvulsa")
   mensalidade              Mensalidade?                     @relation(fields: [mensalidadeId], references: [id], onDelete: SetNull)
   mensalidadeId            String?                          @unique
   status                   StatusCobrancaAsaas              @default(CRIANDO)
@@ -919,7 +923,7 @@ model CobrancaMatriculaAsaas {
   splits                   SplitPagamentoAsaas[]
   alocacoesFamilia         CobrancaAsaas[]                  @relation("AlocacoesPagamentoFamilia")
 
-  @@unique([solicitacaoId, geracao])
+  @@unique([acessoAulaAvulsaId, geracao])
   @@index([status])
   @@index([finalidade, status])
   @@index([solicitacaoId, ativa])
@@ -928,13 +932,16 @@ model CobrancaMatriculaAsaas {
 model AcessoAulaAvulsa {
   id                 String                 @id @default(cuid())
   solicitacao        SolicitacaoMatricula   @relation(fields: [solicitacaoId], references: [id], onDelete: Restrict)
-  solicitacaoId      String                 @unique
+  solicitacaoId      String
   aluno              Aluno                  @relation(fields: [alunoId], references: [id], onDelete: Cascade)
   alunoId            String
   aula               Aula                   @relation(fields: [aulaId], references: [id], onDelete: Restrict)
   aulaId             String
   checkin            Checkin?               @relation(fields: [checkinId], references: [id], onDelete: SetNull)
   checkinId          String?                @unique
+  cobrancasAsaas     CobrancaMatriculaAsaas[] @relation("CobrancasAcessoAulaAvulsa")
+  cobrancaQuitacao   CobrancaMatriculaAsaas?  @relation("QuitacaoAcessoAulaAvulsa", fields: [cobrancaQuitacaoId], references: [id], onDelete: SetNull)
+  cobrancaQuitacaoId String?                 @unique
   status             StatusAcessoAulaAvulsa @default(ATIVO)
   valorPago          Decimal                @default(20.00) @db.Decimal(10, 2)
   valorPlanoSnapshot Decimal                @default(100.00) @db.Decimal(10, 2)
@@ -944,6 +951,8 @@ model AcessoAulaAvulsa {
   criadoEm           DateTime               @default(now())
   atualizadoEm       DateTime               @updatedAt
 
+  @@unique([alunoId, aulaId])
+  @@index([solicitacaoId])
   @@index([alunoId, status])
   @@index([aulaId, status])
   @@index([prazoConversao, status])

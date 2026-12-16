@@ -183,6 +183,7 @@ function referenciaPagamentoEcvo(referencia?: string | null) {
         referencia.startsWith("pixauto:") ||
         referencia.startsWith("pixauto-fallback:") ||
         referencia.startsWith("ecvo-reativacao:") ||
+        referencia.startsWith("aula-avulsa:") ||
         referencia.startsWith("matricula:")),
   )
 }
@@ -2879,7 +2880,10 @@ async function divergenciaPagamentoWebhook(
   // Cobranças de matrícula mantêm a data enviada pelo seu emissor no fuso da academia.
   // As demais cobranças preservam a serialização UTC usada na criação neste serviço.
   const vencimento = cobranca.vencimentoAsaas ?? cobranca.mensalidade.vencimento
-  const vencimentoEsperado = cobranca.externalReference.startsWith("matricula:")
+  const emitidaNaMatricula =
+    cobranca.externalReference.startsWith("matricula:") ||
+    cobranca.externalReference.startsWith("aula-avulsa:")
+  const vencimentoEsperado = emitidaNaMatricula
     ? formatarDataInput(vencimento)
     : dataAsaas(vencimento)
   if (
@@ -3399,6 +3403,7 @@ async function aplicarWebhookAsaas(webhook: WebhookAsaas, autorizacaoDoEvento?: 
           select: {
             id: true,
             solicitacaoId: true,
+            acessoAulaAvulsaId: true,
             mensalidadeId: true,
             status: true,
             asaasPaymentId: true,
