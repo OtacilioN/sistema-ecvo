@@ -27,6 +27,10 @@ function ambiente() {
 
 describe("cache offline da chamada", () => {
   it.each([
+    "/tv",
+    "/tv?codigo=00123456",
+    "/gestao/tv",
+    "/professor/tv",
     "/gestao/checkin?acesso=teste",
     "/gestao/checkin/?acesso=teste",
   ])("não guarda nem recupera dados da chamada em %s", async (path) => {

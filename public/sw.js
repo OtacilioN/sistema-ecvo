@@ -37,9 +37,14 @@ function podeSalvar(response) {
 }
 
 function ehPaginaSemCache(endereco) {
-  return ["/gestao/checkin", "/redefinir-senha", "/participacao-chamada-foto"].includes(
-    new URL(endereco, self.location.origin).pathname.replace(/\/+$/, ""),
-  )
+  return [
+    "/tv",
+    "/gestao/tv",
+    "/professor/tv",
+    "/gestao/checkin",
+    "/redefinir-senha",
+    "/participacao-chamada-foto",
+  ].includes(new URL(endereco, self.location.origin).pathname.replace(/\/+$/, ""))
 }
 
 self.addEventListener("install", (event) => {

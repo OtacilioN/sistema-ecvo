@@ -27,6 +27,8 @@ export async function proxy(req: NextRequest) {
   if (ROTAS_PWA.includes(pathname) || pathname.startsWith("/attendance-models/")) {
     return NextResponse.next()
   }
+  // A tela vazia é pública. Somente /api/tv lê os dados, após validar o dispositivo.
+  if (pathname === "/tv") return NextResponse.next()
   // Exceção exata: a página valida perfil OU chave do QR + permissão de chamada.
   // Subrotas (inclusive /qrcode) continuam com a autenticação habitual.
   if (pathname === "/gestao/checkin") return NextResponse.next()

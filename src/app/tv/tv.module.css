@@ -1,0 +1,370 @@
+.tela {
+  --destaque: "Barlow Condensed", sans-serif;
+  --vermelho: #ff3038;
+  display: grid;
+  grid-template-rows: 23% 1fr 21%;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  background: #0d0e10;
+  color: #fafafa;
+  font:
+    600 2.4vw / 1.12 Barlow,
+    sans-serif;
+  position: relative;
+  overflow: hidden;
+}
+
+.topo,
+.rodape,
+.intervalo,
+.rotulo,
+.rotulo span,
+.lista li,
+.conectar div {
+  display: flex;
+  align-items: center;
+}
+.topo,
+.rodape {
+  padding: 0 4vw;
+  gap: 2.6vw;
+}
+.topo {
+  background: #010101;
+  border-bottom: 1px solid #393a3d;
+}
+.logo,
+.simbolo {
+  background: url("/logo.jpeg") center / 177% no-repeat;
+  width: 9vw;
+  height: 9vw;
+  flex: none;
+}
+.rotulo {
+  font: 700 1.84vw / 1 var(--destaque);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  gap: 0.7vw;
+}
+.rotulo svg {
+  width: 1em;
+  height: 1em;
+}
+.rotulo i {
+  width: 0.83vw;
+  height: 0.83vw;
+  border-radius: 100%;
+  background: currentColor;
+}
+.rotulo span {
+  gap: 0.5vw;
+  color: #e6e6e8;
+  letter-spacing: 0.025em;
+}
+.titulo {
+  min-width: 0;
+  flex: 1;
+}
+.titulo .rotulo {
+  color: #ff464b;
+}
+.titulo span {
+  margin-left: 0.8vw;
+}
+.titulo h1 {
+  font: 700 5.15vw / 1.1 var(--destaque);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 0.45vw;
+}
+.titulo small {
+  font:
+    600 2.5vw Barlow,
+    sans-serif;
+  color: #cacacf;
+}
+.relogio {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.relogio time {
+  display: block;
+  font: 700 7.3vw / 0.98 var(--destaque);
+}
+.relogio span {
+  display: block;
+  font-size: 1.55vw;
+  color: #c3c3c8;
+  margin-top: 0.5vw;
+}
+.relogio span::first-letter,
+.intervalo p::first-letter {
+  text-transform: uppercase;
+}
+.chamada {
+  display: grid;
+  grid-template-columns: 32% 1fr;
+  min-height: 0;
+}
+.placar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(124deg, #f52027 25%, #c30b15 95%);
+  position: relative;
+  clip-path: polygon(0 0, 100% 0, 90% 100%, 0 100%);
+  padding: 0 2vw 2vw 0;
+}
+.placar::after,
+.intervalo::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 5.4vw;
+  background: repeating-linear-gradient(
+    96deg,
+    transparent 0 1.2vw,
+    #0002 1.2vw 2.4vw
+  );
+}
+.placar strong {
+  font: 700 min(19vw, 33vh) / 0.95 var(--destaque);
+  letter-spacing: -0.035em;
+}
+.placar strong.centena {
+  font-size: min(15vw, 30vh);
+}
+.placar span {
+  font: 700 2.55vw var(--destaque);
+  text-transform: uppercase;
+  margin-top: 1vw;
+}
+.lista {
+  padding: 3.4vh 4vw 3.4vh 2vw;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+.lista .rotulo {
+  color: #babac2;
+  justify-content: space-between;
+  margin-bottom: 1.25vh;
+}
+.lista ol {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(6, 1fr);
+  column-gap: 3.2vw;
+}
+.lista ol.unica {
+  grid-template-columns: 100%;
+}
+.lista li {
+  font-size: min(2.82vw, 5vh);
+  gap: 1.1vw;
+  border-bottom: 1px solid #303135;
+}
+.lista li svg {
+  width: 0.89em;
+  height: 0.89em;
+  flex: none;
+  color: #57e6a5;
+}
+.lista li span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aguardando {
+  align-self: center;
+  color: #c7c7cd;
+  font-size: 3vw;
+}
+.rodape {
+  background: #1c1d21;
+  border-top: 1px solid #393a3d;
+}
+.rodape .rotulo {
+  flex: none;
+  font-size: 2.3vw;
+  gap: 1vw;
+  color: #ff5257;
+  border-right: 2px solid #55555a;
+  padding-right: 2.6vw;
+  height: 50%;
+}
+.rodape svg {
+  width: 1.4em;
+  height: 1.4em;
+}
+.rodape p {
+  font-size: min(2.6vw, 4.8vh);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.rodape .longo {
+  font-size: min(2vw, 3.8vh);
+}
+.intervalo {
+  position: relative;
+  gap: 5vw;
+  background: #010101;
+  padding: 0 6vw;
+}
+.simbolo {
+  width: 22vw;
+  height: 22vw;
+}
+.intervalo::after {
+  background-color: #e51620;
+  clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%);
+}
+.intervalo .rotulo {
+  color: var(--vermelho);
+  font-size: 2.5vw;
+}
+.intervalo h2 {
+  font: 700 min(6.8vw, 11vh) / 1.1 var(--destaque);
+  margin: 1vw 0;
+}
+.intervalo > div:last-child {
+  min-width: 0;
+}
+.intervalo h2,
+.intervalo p {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.intervalo p {
+  color: #d5d5d9;
+  margin-top: 0.6vw;
+}
+.conectar,
+.espera {
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 3vh;
+  padding: 4vw;
+  background: #010101;
+}
+.conectar h1 {
+  font: 700 min(6vw, 10vh) / 1 var(--destaque);
+}
+.conectar p {
+  font-size: max(16px, 2vw);
+  color: #ceced2;
+}
+.conectar strong {
+  color: white;
+}
+.conectar div {
+  gap: 1.2vw;
+}
+.conectar input,
+.conectar button {
+  border-radius: 0.6vw;
+  font-size: max(18px, 2.3vw);
+  height: max(48px, 5vw);
+  padding: 0 1.8vw;
+  background: #232428;
+  min-width: 0;
+}
+.conectar input {
+  width: 11em;
+  letter-spacing: 0.24em;
+  text-align: center;
+}
+.conectar button {
+  background: #dc141b;
+  cursor: pointer;
+}
+.conectar [role="alert"] {
+  color: #ff6268;
+}
+.ampliar {
+  position: absolute;
+  right: 0.4vw;
+  top: 0.4vw;
+  cursor: pointer;
+  opacity: 0;
+  padding: 0.7vw;
+  background: #24252a;
+}
+.ampliar:hover,
+.ampliar:focus-visible,
+.conectar ~ .ampliar {
+  opacity: 1;
+}
+.tela:fullscreen .ampliar:not(:hover, :focus-visible) {
+  opacity: 0;
+}
+@media (max-aspect-ratio: 1 / 1) {
+  .tela {
+    grid-template-rows: 16% 1fr 22%;
+  }
+  .chamada {
+    grid-template-columns: 1fr;
+    grid-template-rows: 23% 1fr;
+  }
+  .placar {
+    flex-direction: row;
+    gap: 4vw;
+    clip-path: none;
+    padding: 0;
+  }
+  .placar span,
+  .lista li,
+  .intervalo p {
+    font-size: 5vw;
+  }
+  .lista {
+    padding: 2vh 4vw;
+  }
+  .lista ol {
+    column-gap: 2vw;
+  }
+  .rotulo,
+  .rodape .rotulo {
+    font-size: 3.2vw;
+  }
+  .rodape {
+    flex-direction: column;
+    align-items: start;
+    justify-content: center;
+  }
+  .rodape .rotulo {
+    height: auto;
+    border: 0;
+  }
+  .rodape p,
+  .rodape .longo {
+    font-size: min(4vw, 2.7vh);
+  }
+  .titulo h1 {
+    font-size: 7vw;
+  }
+  .relogio time {
+    font-size: 10vw;
+  }
+  .relogio span {
+    display: none;
+  }
+  .logo {
+    width: 15vw;
+    height: 15vw;
+  }
+  .conectar div {
+    flex-direction: column;
+    gap: 3vw;
+  }
+}

@@ -299,10 +299,31 @@ model Usuario {
   notificacoes         Notificacao[]
   inscricoesPush       InscricaoPush[]
   sessoesDispositivo   SessaoDispositivo[]
+  avisoTv              AvisoTv?
   matriculasAnalisadas SolicitacaoMatricula[] @relation("AnalisadorMatricula")
   exclusoesRepasseCriadas ExclusaoRepasseExternoMensal[]
   criadoEm             DateTime               @default(now())
   atualizadoEm         DateTime               @updatedAt
+}
+
+model AvisoTv {
+  id           String   @id @default(cuid())
+  autorId      String   @unique
+  autor        Usuario  @relation(fields: [autorId], references: [id], onDelete: Cascade)
+  texto        String   @db.VarChar(140)
+  expiraEm     DateTime
+  atualizadoEm DateTime @updatedAt
+}
+
+// Um painel por escola. Gerar um código não desconecta a TV em uso.
+model PainelTv {
+  id              String    @id
+  codigoHash      String?
+  codigoExpiraEm  DateTime?
+  tentativas      Int       @default(0)
+  gestorId        String?
+  dispositivoHash String?
+  conectadoEm     DateTime?
 }
 
 model SessaoDispositivo {

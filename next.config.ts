@@ -9,6 +9,13 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: "/tv",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "private, no-store" },
+        ],
+      },
+      {
         source: "/gestao/checkin",
         headers: [
           { key: "Referrer-Policy", value: "no-referrer" },

@@ -14,6 +14,7 @@ import {
   QrCode,
   Settings,
   ShieldCheck,
+  Tv,
   UserRound,
   Users,
 } from "lucide-react"
@@ -35,6 +36,7 @@ export const NAV_GESTOR: ItemNav[] = [
   { href: "/gestao/modalidades", rotulo: "Modalidades", icone: <GraduationCap className={ic} /> },
   { href: "/gestao/turmas", rotulo: "Turmas e horários", icone: <CalendarDays className={ic} /> },
   { href: "/gestao/checkin", rotulo: "Check-in", icone: <QrCode className={ic} /> },
+  { href: "/gestao/tv", rotulo: "TV da escola", icone: <Tv className={ic} /> },
   { href: "/gestao/financeiro", rotulo: "Financeiro", icone: <CreditCard className={ic} /> },
   { href: "/gestao/conciliacao", rotulo: "Conciliação", icone: <ClipboardCheck className={ic} /> },
   { href: "/gestao/relatorios", rotulo: "Relatórios", icone: <FileBarChart className={ic} /> },
@@ -44,12 +46,13 @@ export const NAV_GESTOR: ItemNav[] = [
 ]
 
 export const NAV_SECRETARIA: ItemNav[] = NAV_GESTOR.filter(
-  (item) => item.href !== "/gestao/matriculas-pendentes",
+  (item) => item.href !== "/gestao/matriculas-pendentes" && item.href !== "/gestao/tv",
 )
 
 export const NAV_PROFESSOR: ItemNav[] = [
   { href: "/professor", rotulo: "Início", icone: <LayoutDashboard className={ic} /> },
   { href: "/gestao/checkin", rotulo: "Chamada", icone: <ClipboardCheck className={ic} /> },
+  { href: "/professor/tv", rotulo: "TV da escola", icone: <Tv className={ic} /> },
   { href: "/professor/turmas", rotulo: "Minhas aulas", icone: <CalendarDays className={ic} /> },
   { href: "/professor/graduacoes", rotulo: "Graduações", icone: <Award className={ic} /> },
   { href: "/professor/financeiro", rotulo: "Financeiro", icone: <CreditCard className={ic} /> },
