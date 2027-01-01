@@ -13,12 +13,14 @@ import { exigirGestao } from "@/lib/auth/dal"
 import { db } from "@/lib/db"
 import { resumoAdimplencia } from "@/lib/financeiro/adimplencia"
 import { pixAutomaticoEmAndamento } from "@/lib/financeiro/pix-automatico"
+import { filtroPixGestao } from "@/lib/financeiro/pix-mensal-gestao"
 import { rotuloVencimentoMensalidade } from "@/lib/financeiro/vencimento"
 import { statusMensalidadeEfetivo } from "@/lib/services/financeiro.service"
 import { cn } from "@/lib/utils"
 import { formatarData, obterIntervaloMes } from "@/lib/utils/datas"
 import { formatarBRL } from "@/lib/utils/formato"
 import { AcoesFinanceiro, AcoesMensalidade, AcoesPlano } from "./acoes-financeiro"
+import type { DadosLinkPix } from "./form-link-pix"
 
 export const dynamic = "force-dynamic"
 
@@ -37,6 +39,7 @@ type MensalidadeVisivel = {
   observacao: string | null
   aluno: { usuario: { nome: string } }
   plano: { nome: string } | null
+  dadosPix?: DadosLinkPix
   contratoPixAutomatico: { status: StatusContratoPixAutomatico } | null
   cobrancasAsaas: {
     id: string
@@ -112,6 +115,7 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
     planos,
     alunos,
     mensalidadesEncontradas,
+    mensalidadesPix,
     pagamentos,
     recebidasNoMes,
     reativacoesNoMes,
@@ -163,6 +167,7 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
         },
       },
     }),
+    podeEditar ? db.mensalidade.findMany({ where: filtroPixGestao, select: { id: true } }) : [],
     db.pagamento.findMany({
       where: {
         OR: [{ alunoId: null }, { aluno: { status: { in: [...STATUS_ALUNO_OPERACIONAIS] } } }],
@@ -203,12 +208,21 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
     }),
   ])
 
+  const idsPix = new Set(mensalidadesPix.map(({ id }) => id))
   const mensalidadesComStatus: MensalidadeVisivel[] = mensalidadesEncontradas.map((mensalidade) => {
     const adimplencia = resumoAdimplencia(mensalidade, agora)
     return {
       ...mensalidade,
       adimplencia,
       valorNumero: adimplencia.valorAtual,
+      dadosPix: idsPix.has(mensalidade.id)
+        ? {
+            nomeAluno: mensalidade.aluno.usuario.nome,
+            competencia: mensalidade.competencia,
+            valorNumero: adimplencia.valorAtual,
+            vencimento: mensalidade.vencimento,
+          }
+        : undefined,
       statusEfetivo: statusMensalidadeEfetivo(mensalidade, agora),
     }
   })
@@ -724,6 +738,7 @@ function ListaMensalidades({
                         <div className="flex justify-end">
                           <AcoesMensalidade
                             mensalidadeId={mensalidade.id}
+                            dadosPix={mensalidade.dadosPix}
                             status={mensalidade.status}
                             formaPagamento={mensalidade.formaPagamento}
                             observacao={mensalidade.observacao}

@@ -45,6 +45,14 @@ import {
   MOTIVO_ANTECIPACAO_PIX_AUTOMATICO,
   STATUS_PIX_AUTOMATICO_EM_ANDAMENTO,
 } from "@/lib/financeiro/antecipacao"
+import {
+  type ConfirmacaoPixGestao,
+  confirmaPixGestao,
+  correspondeAoPixMensal,
+  filtroPixGestao,
+  MENSALIDADE_INDISPONIVEL,
+  urlPixMensalGestao,
+} from "@/lib/financeiro/pix-mensal-gestao"
 import { calcularTaxaAsaas } from "@/lib/financeiro/taxa-asaas"
 import { registrarLog } from "@/lib/services/auditoria.service"
 import { aplicarPagamentoCobrancaReativacao } from "@/lib/services/cobranca-reativacao.service"
@@ -323,6 +331,7 @@ type DadosIntencaoCobranca = {
   vencimentoAsaas: Date
   permitirNovaTentativaTerminal?: boolean
   antecipacao?: boolean
+  confirmacaoGestor?: ConfirmacaoPixGestao
   agora?: Date
 }
 
@@ -355,6 +364,27 @@ async function reservarIntencaoCobranca(dados: DadosIntencaoCobranca) {
         ok: false as const,
         motivo: "A isenção da matrícula trancada está em processamento.",
       }
+    }
+
+    // Revalida a confirmação do gestor sob os locks da mensalidade e do aluno.
+    if (
+      dados.confirmacaoGestor &&
+      (!confirmaPixGestao(mensalidade, dados.confirmacaoGestor) ||
+        !(await tx.mensalidade.findFirst({
+          where: { id: mensalidade.id, ...filtroPixGestao },
+          select: { id: true },
+        })) ||
+        (await tx.cobrancaMatriculaAsaas.findFirst({
+          where: {
+            solicitacao: { alunoId: mensalidade.alunoId },
+            competencia: mensalidade.competencia,
+            finalidade: { not: "AULA_AVULSA" },
+            ativa: true,
+          },
+          select: { id: true },
+        })))
+    ) {
+      return { ok: false as const, motivo: MENSALIDADE_INDISPONIVEL }
     }
 
     const ultima = await tx.cobrancaAsaas.findFirst({
@@ -677,10 +707,15 @@ async function criarOuRecuperarCobrancaRemota(params: {
 async function persistirCobrancaRemota(
   cobrancaId: string,
   remota: CobrancaRemotaAsaas,
-  incluirQrCode: boolean,
+  incluirQrCode: boolean | "opcional",
   autorId: string | null = null,
 ) {
-  const qrCode = incluirQrCode ? await obterQrCodePixAsaas(remota.id) : null
+  const qrCode = incluirQrCode
+    ? await obterQrCodePixAsaas(remota.id).catch((erro: unknown) => {
+        if (incluirQrCode !== "opcional") throw erro
+        return null
+      })
+    : null
   const persistencia = await db.$transaction(async (tx) => {
     const referencia = await tx.cobrancaAsaas.findUniqueOrThrow({
       where: { id: cobrancaId },
@@ -911,6 +946,7 @@ export async function gerarCobrancaPixMensal(params: {
   mensalidadeId: string
   autorId: string | null
   antecipacao?: boolean
+  confirmacaoGestor?: ConfirmacaoPixGestao
 }) {
   const consulta = {
     where: {
@@ -949,7 +985,15 @@ export async function gerarCobrancaPixMensal(params: {
     return { ok: false as const, motivo: MOTIVO_ANTECIPACAO_PIX_AUTOMATICO }
   }
   let cobrancaAtual = mensalidade.cobrancasAsaas[0] ?? null
-  if (cobrancaAtual && cobrancaAtual.tipo !== "PIX_AUTOMATICO_INICIAL") {
+  // O link do gestor nunca cancela outra cobrança ou entra no fluxo de contingência automática.
+  if (params.confirmacaoGestor && mensalidade.aluno.tipoCobrancaPix !== "MENSAL") {
+    return { ok: false as const, motivo: MENSALIDADE_INDISPONIVEL }
+  }
+  if (
+    !params.confirmacaoGestor &&
+    cobrancaAtual &&
+    cobrancaAtual.tipo !== "PIX_AUTOMATICO_INICIAL"
+  ) {
     const atualizacao = await cancelarCobrancaComValorAntigo(
       mensalidade,
       cobrancaAtual,
@@ -1027,6 +1071,7 @@ export async function gerarCobrancaPixMensal(params: {
           vencimentoAsaas,
           permitirNovaTentativaTerminal: true,
           antecipacao: params.antecipacao,
+          confirmacaoGestor: params.confirmacaoGestor,
         })
   if (!reserva.ok) return reserva
   const intencao = reserva.intencao
@@ -1099,7 +1144,25 @@ export async function gerarCobrancaPixMensal(params: {
           description: descricaoMensalidade(mensalidade.competencia),
           split: payloadSplitAsaas(splitsEnviaveis),
         })
-    const cobranca = await persistirCobrancaRemota(intencao.id, remota, true, params.autorId)
+    // Uma referência existente pode recuperar uma cobrança anterior. Confira a identidade
+    // antes de tornar o QR disponível no portal do aluno.
+    if (
+      params.confirmacaoGestor &&
+      (remota.customer !== cliente.customerId ||
+        !correspondeAoPixMensal(remota, {
+          id: intencao.asaasPaymentId,
+          referencia: intencao.externalReference,
+          vencimento: intencao.vencimentoAsaas ?? vencimentoAsaas,
+          valorCentavos: params.confirmacaoGestor.valorCentavos,
+        }))
+    )
+      throw new Error("A cobrança no Asaas diverge da mensalidade. Confira a conciliação.")
+    const incluirQr = !params.confirmacaoGestor
+      ? true
+      : urlPixMensalGestao(remota)
+        ? "opcional"
+        : remota.status === "PENDING"
+    const cobranca = await persistirCobrancaRemota(intencao.id, remota, incluirQr, params.autorId)
     return { ok: true as const, cobranca }
   } catch (erro) {
     const motivo = mensagemErroAsaasSegura(erro)

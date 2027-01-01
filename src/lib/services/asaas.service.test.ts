@@ -19,7 +19,13 @@ const mocks = vi.hoisted(() => {
       count: vi.fn(),
       groupBy: vi.fn(),
     },
-    mensalidade: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    mensalidade: {
+      findFirst: vi.fn(),
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+    },
     notificacao: { create: vi.fn(), createMany: vi.fn() },
     usuario: { findMany: vi.fn() },
     contratoPixAutomatico: {
@@ -2942,6 +2948,99 @@ describe("processarCobrancasPixAutomaticoPendentes", () => {
       }),
     )
     expect(mocks.obterQrCodePixAsaas).toHaveBeenCalledWith("pay-fallback")
+  })
+})
+
+describe("reserva do Pix mensal confirmado pelo gestor", () => {
+  const mensalidade = {
+    id: "mensalidade-1",
+    alunoId: "aluno-1",
+    status: "EM_ABERTO",
+    valor: 150,
+    vencimento,
+    competencia: "2026-09",
+    aluno: { tipoCobrancaPix: "MENSAL" },
+    cobrancasAsaas: [],
+  }
+  const intencao = {
+    ...cobrancaLocal,
+    ativa: true,
+    asaasPaymentId: null,
+    status: "CRIANDO",
+    valorCobrado: 150,
+    vencimentoAsaas: vencimento,
+    atualizadoEm: vencimento,
+    splits: [],
+  }
+  const parametros = {
+    alunoId: mensalidade.alunoId,
+    mensalidadeId: mensalidade.id,
+    autorId: "gestor",
+    confirmacaoGestor: { competencia: "2026-09", vencimento: "2026-09-10", valorCentavos: 15000 },
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-09-09T12:00:00Z"))
+    mocks.db.mensalidade.findFirst.mockResolvedValue(mensalidade)
+    mocks.db.aluno.findUnique.mockResolvedValue({
+      id: mensalidade.alunoId,
+      cpf: "39053344705",
+      usuario: { nome: "Aluno", email: "aluno@example.com" },
+      clienteAsaas: { asaasCustomerId: "cus_1" },
+    })
+    mocks.tx.operacaoIsencaoTrancamento.findFirst.mockResolvedValue(null)
+    mocks.tx.cobrancaMatriculaAsaas.findFirst.mockResolvedValue(null)
+    mocks.tx.mensalidade.findUnique.mockResolvedValue(mensalidade)
+    mocks.tx.mensalidade.findFirst.mockResolvedValue({ id: mensalidade.id })
+    mocks.tx.cobrancaAsaas.findFirst.mockResolvedValue(null)
+    mocks.tx.cobrancaAsaas.findUnique.mockResolvedValue(null)
+    mocks.tx.cobrancaAsaas.create.mockResolvedValue(intencao)
+    mocks.tx.cobrancaAsaas.findUniqueOrThrow.mockResolvedValue(intencao)
+    mocks.tx.cobrancaAsaas.update.mockImplementation(({ data }) => ({ ...intencao, ...data }))
+    mocks.tx.cobrancaAsaas.updateMany.mockResolvedValue({ count: 1 })
+    mocks.listarCobrancasAsaas.mockResolvedValue({ data: [{ id: "pay_1" }] })
+  })
+
+  it("não cobra se o valor mudou antes de reservar sob lock", async () => {
+    mocks.tx.mensalidade.findUnique.mockResolvedValueOnce({ ...mensalidade, valor: 175 })
+    expect((await gerarCobrancaPixMensal(parametros)).ok).toBe(false)
+    expect(mocks.tx.cobrancaAsaas.create).not.toHaveBeenCalled()
+    expect(mocks.criarCobrancaAsaas).not.toHaveBeenCalled()
+  })
+
+  it("bloqueia uma segunda cobrança se a matrícula já cobre a competência", async () => {
+    mocks.tx.cobrancaMatriculaAsaas.findFirst.mockResolvedValueOnce({ id: "matricula" })
+    expect((await gerarCobrancaPixMensal(parametros)).ok).toBe(false)
+    expect(mocks.tx.cobrancaAsaas.create).not.toHaveBeenCalled()
+  })
+
+  it("não salva um QR de outro cliente recuperado pela referência", async () => {
+    mocks.obterCobrancaAsaas.mockResolvedValueOnce({
+      ...pagamentoRemoto(),
+      status: "PENDING",
+      customer: "outro",
+    })
+    expect((await gerarCobrancaPixMensal(parametros)).ok).toBe(false)
+    expect(mocks.obterQrCodePixAsaas).not.toHaveBeenCalled()
+    expect(mocks.tx.cobrancaAsaas.update).not.toHaveBeenCalled()
+    expect(mocks.criarCobrancaAsaas).not.toHaveBeenCalled()
+  })
+
+  it("preserva a fatura pendente validada se o QR estiver temporariamente indisponível", async () => {
+    const invoiceUrl = "https://www.asaas.com/i/fatura"
+    mocks.obterCobrancaAsaas.mockResolvedValueOnce({
+      ...pagamentoRemoto(),
+      status: "PENDING",
+      invoiceUrl,
+    })
+    mocks.obterQrCodePixAsaas.mockRejectedValueOnce(new Error("QR indisponível"))
+    expect(await gerarCobrancaPixMensal(parametros)).toMatchObject({
+      ok: true,
+      cobranca: { asaasPaymentId: "pay_1", invoiceUrl, pixCopiaECola: null, status: "PENDENTE" },
+    })
+    expect(mocks.criarCobrancaAsaas).not.toHaveBeenCalled()
   })
 })
 

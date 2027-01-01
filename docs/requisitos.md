@@ -258,6 +258,11 @@ RF-053.3 a RF-053.5 é uma extensão posterior incorporada ao produto.
   quando há responsável financeiro, seu CPF é obrigatório e não é substituído pelo CPF do aluno.
   Se o cadastro se tornar inválido após a reserva, somente a tentativa ainda sob responsabilidade
   daquela operação é marcada como erro, com auditoria.
+- **RF-053.3b** Em **Gestão → Financeiro → Mensalidades**, o gestor pode emitir ou recuperar
+  o link da fatura Pix de uma mensalidade em aberto ou vencida. O sistema confere o pagador,
+  a referência, o valor, o vencimento e o estado da cobrança no Asaas. O pagador abre apenas
+  a fatura, sem login na ECVO. A consulta gera auditoria sem gravar a URL no log.
+  O pagamento segue a conciliação normal. A emissão não habilita Pix Automático.
 - **RF-053.4** O gestor pode habilitar PIX Automático semestral para um aluno, e o próprio aluno pode
   habilitá-lo para si. O sistema materializa exatamente seis competências mensais pelo valor da mensalidade:
   o QR inicial paga a primeira e solicita a autorização; após a autorização ativa, somente as cinco

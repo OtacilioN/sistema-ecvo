@@ -1,12 +1,22 @@
 "use client"
 
-import { CreditCard, FilePlus, Pencil, Repeat2, Trash2, WalletCards, XCircle } from "lucide-react"
+import {
+  CreditCard,
+  FilePlus,
+  Link2,
+  Pencil,
+  Repeat2,
+  Trash2,
+  WalletCards,
+  XCircle,
+} from "lucide-react"
 import { useState } from "react"
 import { acaoCancelarCobrancaAsaas } from "@/app/actions/financeiro"
 import { Button } from "@/components/ui/button"
 import { Dialog } from "@/components/ui/dialog"
 import { DialogoConfirmacao } from "@/components/ui/dialogo-confirmacao"
 import { ItemMenu, MenuAcoes } from "@/components/ui/menu-acoes"
+import { type DadosLinkPix, FormLinkPix } from "./form-link-pix"
 import {
   FormBaixarMensalidade,
   FormEditarPlano,
@@ -81,6 +91,7 @@ export function AcoesFinanceiro({ alunos }: { alunos: AlunoOpcao[] }) {
 /** Menu de ações por linha da tabela de mensalidades. */
 export function AcoesMensalidade({
   mensalidadeId,
+  dadosPix,
   status,
   formaPagamento,
   observacao,
@@ -89,6 +100,7 @@ export function AcoesMensalidade({
   pixRecorrenteEmAndamento = false,
 }: {
   mensalidadeId: string
+  dadosPix?: DadosLinkPix
   status: StatusMensalidade
   formaPagamento: string | null
   observacao: string | null
@@ -101,7 +113,9 @@ export function AcoesMensalidade({
     tipo: string
   }
 }) {
-  const [painel, setPainel] = useState<"baixar" | "status" | "cancelarAsaas" | null>(null)
+  const [painel, setPainel] = useState<"linkPix" | "baixar" | "status" | "cancelarAsaas" | null>(
+    null,
+  )
   const fechar = () => setPainel(null)
 
   return (
@@ -109,6 +123,17 @@ export function AcoesMensalidade({
       <MenuAcoes rotulo="Ações da mensalidade">
         {(fecharMenu) => (
           <>
+            {dadosPix && (
+              <ItemMenu
+                icone={Link2}
+                onClick={() => {
+                  fecharMenu()
+                  setPainel("linkPix")
+                }}
+              >
+                Link de pagamento Pix
+              </ItemMenu>
+            )}
             {!quitada && (
               <ItemMenu
                 icone={WalletCards}
@@ -146,6 +171,17 @@ export function AcoesMensalidade({
           </>
         )}
       </MenuAcoes>
+
+      {dadosPix && painel === "linkPix" && (
+        <Dialog
+          aberto
+          aoFechar={fechar}
+          titulo="Link de pagamento Pix"
+          descricao={dadosPix.nomeAluno}
+        >
+          <FormLinkPix mensalidadeId={mensalidadeId} dados={dadosPix} />
+        </Dialog>
+      )}
 
       <Dialog
         aberto={painel === "baixar"}
