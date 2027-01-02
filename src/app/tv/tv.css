@@ -1,6 +1,40 @@
+@font-face {
+  font-family: Barlow;
+  font-weight: 600;
+  font-display: swap;
+  src: url(data:font/woff2;base64,BARLOW_NORMAL) format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 700;
+  font-display: swap;
+  src: url(data:font/woff2;base64,BARLOW_TITULO) format("woff2");
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  background: #010101;
+  color: white;
+}
+button,
+input {
+  border: 0;
+  color: inherit;
+  font: inherit;
+}
+b {
+  font-weight: inherit;
+}
+ol {
+  list-style: none;
+}
 .tela {
-  --destaque: "Barlow Condensed", sans-serif;
-  --vermelho: #ff3038;
   display: grid;
   grid-template-rows: 23% 1fr 21%;
   width: 100vw;
@@ -28,7 +62,10 @@
 .topo,
 .rodape {
   padding: 0 4vw;
-  gap: 2.6vw;
+}
+.topo > * + *,
+.rodape > * + * {
+  margin-left: 2.6vw;
 }
 .topo {
   background: #010101;
@@ -42,10 +79,16 @@
   flex: none;
 }
 .rotulo {
-  font: 700 1.84vw / 1 var(--destaque);
+  font:
+    700 1.84vw / 1 "Barlow Condensed",
+    sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  gap: 0.7vw;
+}
+.rotulo > * + *,
+.rotulo svg,
+.rotulo i {
+  margin-right: 0.7vw;
 }
 .rotulo svg {
   width: 1em;
@@ -69,11 +112,13 @@
 .titulo .rotulo {
   color: #ff464b;
 }
-.titulo span {
+.titulo .rotulo span {
   margin-left: 0.8vw;
 }
 .titulo h1 {
-  font: 700 5.15vw / 1.1 var(--destaque);
+  font:
+    700 5.15vw / 1.1 "Barlow Condensed",
+    sans-serif;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -92,7 +137,9 @@
 }
 .relogio time {
   display: block;
-  font: 700 7.3vw / 0.98 var(--destaque);
+  font:
+    700 7.3vw / 0.98 "Barlow Condensed",
+    sans-serif;
 }
 .relogio span {
   display: block;
@@ -123,23 +170,33 @@
 .intervalo::after {
   content: "";
   position: absolute;
-  inset: 0 0 0 auto;
+  top: 0;
+  right: 0;
+  bottom: 0;
   width: 5.4vw;
   background: repeating-linear-gradient(
     96deg,
-    transparent 0 1.2vw,
-    #0002 1.2vw 2.4vw
+    transparent 0,
+    transparent 1.2vw,
+    rgba(0, 0, 0, 0.13) 1.2vw,
+    rgba(0, 0, 0, 0.13) 2.4vw
   );
 }
 .placar strong {
-  font: 700 min(19vw, 33vh) / 0.95 var(--destaque);
+  font:
+    700 18vw / 0.95 "Barlow Condensed",
+    sans-serif;
+  font-size: min(19vw, 33vh);
   letter-spacing: -0.035em;
 }
 .placar strong.centena {
+  font-size: 15vw;
   font-size: min(15vw, 30vh);
 }
 .placar span {
-  font: 700 2.55vw var(--destaque);
+  font:
+    700 2.55vw "Barlow Condensed",
+    sans-serif;
   text-transform: uppercase;
   margin-top: 1vw;
 }
@@ -165,13 +222,19 @@
   grid-template-columns: 100%;
 }
 .lista li {
+  font-size: 2.82vw;
   font-size: min(2.82vw, 5vh);
-  gap: 1.1vw;
+  padding-left: 0.15vw;
   border-bottom: 1px solid #303135;
 }
-.lista li svg {
-  width: 0.89em;
-  height: 0.89em;
+.lista li::before {
+  content: "";
+  border: solid #57e6a5;
+  border-width: 0 0.11em 0.11em 0;
+  transform: rotate(45deg);
+  margin: 0 0.64em 0.13em 0.18em;
+  width: 0.38em;
+  height: 0.73em;
   flex: none;
   color: #57e6a5;
 }
@@ -192,7 +255,7 @@
 .rodape .rotulo {
   flex: none;
   font-size: 2.3vw;
-  gap: 1vw;
+
   color: #ff5257;
   border-right: 2px solid #55555a;
   padding-right: 2.6vw;
@@ -203,16 +266,18 @@
   height: 1.4em;
 }
 .rodape p {
+  font-size: 2.6vw;
   font-size: min(2.6vw, 4.8vh);
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
 .rodape .longo {
+  font-size: 2vw;
   font-size: min(2vw, 3.8vh);
 }
 .intervalo {
   position: relative;
-  gap: 5vw;
+
   background: #010101;
   padding: 0 6vw;
 }
@@ -225,11 +290,14 @@
   clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%);
 }
 .intervalo .rotulo {
-  color: var(--vermelho);
+  color: #ff3038;
   font-size: 2.5vw;
 }
 .intervalo h2 {
-  font: 700 min(6.8vw, 11vh) / 1.1 var(--destaque);
+  font:
+    700 6vw / 1.1 "Barlow Condensed",
+    sans-serif;
+  font-size: min(6.8vw, 11vh);
   margin: 1vw 0;
 }
 .intervalo > div:last-child {
@@ -253,28 +321,31 @@
   justify-content: center;
   align-items: center;
   text-align: center;
-  gap: 3vh;
+
   padding: 4vw;
   background: #010101;
 }
 .conectar h1 {
-  font: 700 min(6vw, 10vh) / 1 var(--destaque);
+  font:
+    700 6vw / 1 "Barlow Condensed",
+    sans-serif;
+  font-size: min(6vw, 10vh);
 }
 .conectar p {
+  font-size: 2vw;
   font-size: max(16px, 2vw);
   color: #ceced2;
 }
 .conectar strong {
   color: white;
 }
-.conectar div {
-  gap: 1.2vw;
-}
 .conectar input,
 .conectar button {
   border-radius: 0.6vw;
+  font-size: 18px;
   font-size: max(18px, 2.3vw);
-  height: max(48px, 5vw);
+  min-height: 48px;
+  height: 5vw;
   padding: 0 1.8vw;
   background: #232428;
   min-width: 0;
@@ -301,11 +372,11 @@
   background: #24252a;
 }
 .ampliar:hover,
-.ampliar:focus-visible,
-.conectar ~ .ampliar {
+.ampliar:focus,
+.conectar:not([hidden]) ~ .ampliar {
   opacity: 1;
 }
-.tela:fullscreen .ampliar:not(:hover, :focus-visible) {
+:fullscreen .ampliar:not(:hover):not(:focus) {
   opacity: 0;
 }
 @media (max-aspect-ratio: 1 / 1) {
@@ -337,6 +408,9 @@
   .rodape .rotulo {
     font-size: 3.2vw;
   }
+  .rodape > * + * {
+    margin-left: 0;
+  }
   .rodape {
     flex-direction: column;
     align-items: start;
@@ -348,6 +422,7 @@
   }
   .rodape p,
   .rodape .longo {
+    font-size: 4vw;
     font-size: min(4vw, 2.7vh);
   }
   .titulo h1 {
@@ -363,8 +438,66 @@
     width: 15vw;
     height: 15vw;
   }
+  .conectar button {
+    margin-left: 0;
+  }
   .conectar div {
     flex-direction: column;
     gap: 3vw;
+  }
+}
+
+.conectar > * + *,
+.espera > * + * {
+  margin-top: 3vh;
+}
+.conectar button {
+  margin-left: 1.2vw;
+}
+.simbolo {
+  margin-right: 5vw;
+}
+.rodape p {
+  word-break: break-word;
+}
+/* Android WebView anterior ao CSS Grid. */
+@supports not (display: grid) {
+  .tela {
+    display: block;
+  }
+  .espera,
+  .conectar {
+    height: 100vh;
+  }
+  .topo {
+    height: 23vh;
+  }
+  .chamada,
+  .intervalo {
+    height: 56vh;
+    display: flex;
+  }
+  .placar {
+    width: 32%;
+  }
+  .lista {
+    width: 68%;
+    display: block;
+  }
+  .lista ol {
+    display: flex;
+    flex-direction: column;
+    flex-wrap: wrap;
+    height: 44vh;
+  }
+  .lista li {
+    width: 49%;
+    height: 7vh;
+  }
+  .lista .unica li {
+    width: 100%;
+  }
+  .rodape {
+    height: 21vh;
   }
 }

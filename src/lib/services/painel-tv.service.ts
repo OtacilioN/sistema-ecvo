@@ -1,6 +1,8 @@
 import "server-only"
+import { getTimezoneOffset } from "date-fns-tz"
 import { db } from "@/lib/db"
 import { listarAvisosTv } from "@/lib/services/avisos-tv.service"
+import { TIMEZONE } from "@/lib/utils/datas"
 
 const grade = { cancelada: false, turma: { ativa: true, modalidade: { ativa: true } } }
 const horario = {
@@ -51,6 +53,7 @@ export async function carregarPainelTv(agora = new Date()) {
   ])
   return {
     agora: agora.getTime(),
+    fusoMinutos: getTimezoneOffset(TIMEZONE, agora) / 60000,
     aulas: atuais.map((aula) => ({
       ...resumirAula(aula),
       nomes: aula.checkins

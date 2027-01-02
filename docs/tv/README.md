@@ -10,6 +10,12 @@ Abra o endereço com código somente na TV. Quem abrir primeiro em um navegador 
 
 O código vale por dez minutos e deixa de funcionar após cinco erros ou um uso. Gerar um código mantém a TV atual funcionando até que outro dispositivo o use. Para retirar o acesso ou cancelar o código, use **TV da escola** no app do gestor. Se apagar os cookies da TV, gere outro código.
 
+## TV Box com navegador antigo
+
+A mesma página `/tv` usa um script compatível com ES5 e consulta a grade sem carregar o aplicativo do gestor. Se ainda aparecer “Carregando a grade…”, feche a aba antiga e abra `https://app.ecvo.com.br/tv` novamente. Preserve os cookies. A nova versão mostra “Conectando à ECVO…” ao iniciar.
+
+Se aparecer “Conectar TV”, use um novo código do gestor. Se aparecer “Reconectando…”, confira a conexão com a internet. O painel tenta novamente sozinho.
+
 ## Durante o treino
 
 ![Painel da TV com dados fictícios](painel.png)

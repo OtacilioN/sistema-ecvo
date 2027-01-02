@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>TV da escola · ECVO</title>
+  <style>/* estilos */</style>
+</head>
+<body>
+  <main class="tela">
+    <div class="espera" id="espera">
+      <div class="logo"></div>
+      <p id="mensagem">Conectando à ECVO…</p>
+      <noscript>Ative o JavaScript do navegador e recarregue a página.</noscript>
+    </div>
+    <form class="conectar" id="conectar" hidden>
+      <div class="logo"></div>
+      <h1>Conectar TV</h1>
+      <p>No app do gestor, abra <strong>TV da escola</strong> e selecione <strong>Gerar código</strong>.</p>
+      <div>
+        <input id="codigo" type="text" inputmode="numeric" autocomplete="off" aria-label="Código de oito dígitos" maxlength="8" required placeholder="00000000">
+        <button id="enviar" type="submit">Conectar</button>
+      </div>
+      <p id="erro" role="alert" hidden></p>
+    </form>
+    <header class="topo" id="topo" hidden>
+      <div class="logo" role="img" aria-label="ECVO"></div>
+      <div class="titulo">
+        <div class="rotulo"><i id="ponto"></i><b id="estado"></b><span id="horario"></span></div>
+        <h1><span id="modalidade"></span><small id="turma"></small></h1>
+      </div>
+      <div class="relogio"><time id="hora"></time><span id="data"></span></div>
+    </header>
+    <section class="intervalo" id="intervalo" hidden>
+      <div class="simbolo"></div>
+      <div>
+        <span class="rotulo" id="legenda"></span>
+        <h2 id="proxima"></h2>
+        <p id="grupo"></p>
+        <p id="quando"></p>
+      </div>
+    </section>
+    <section class="chamada" id="chamada" hidden>
+      <div class="placar"><strong id="total"></strong><span id="alunos"></span></div>
+      <div class="lista">
+        <div class="rotulo">Check-ins confirmados <span id="pagina"></span></div>
+        <p id="zero" class="aguardando">Aguardando o primeiro check-in</p>
+        <ol id="nomes"></ol>
+      </div>
+    </section>
+    <footer class="rodape" id="rodape" hidden>
+      <div class="rotulo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M4 7h6l11-4v16l-11-4H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM5 15l2 6h4l-2-6M10 7v8"/>
+        </svg> Avisos
+      </div>
+      <p id="aviso"></p>
+    </footer>
+    <button class="ampliar" id="ampliar" aria-label="Tela cheia" type="button">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/>
+      </svg>
+    </button>
+  </main>
+  <script>/* painel */</script>
+</body>
+</html>

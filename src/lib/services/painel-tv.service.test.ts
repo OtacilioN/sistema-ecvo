@@ -21,6 +21,7 @@ describe("consulta da TV", () => {
     mocks.proxima.mockResolvedValue({ ...aula, checkins })
     mocks.avisos.mockResolvedValue([{ texto: "Aviso", autorId: "privado", expiraEm: aula.fim }])
     const painel = await carregarPainelTv(agora)
+    expect(painel.fusoMinutos).toBe(-180)
     const consulta = mocks.atuais.mock.calls[0][0]
     expect(consulta.where).toEqual({
       cancelada: false,

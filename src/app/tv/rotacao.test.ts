@@ -11,6 +11,7 @@ const aula = {
 const proxima = { modalidade: "Jiu-Jitsu", turma: null, inicio: 33_000, fim: 60_000 }
 const dados = {
   agora: 0,
+  fusoMinutos: -180,
   aulas: [aula],
   proxima,
   avisos: [
