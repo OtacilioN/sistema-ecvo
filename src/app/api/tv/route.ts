@@ -2,7 +2,6 @@ import { type NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { carregarPainelTv } from "@/lib/services/painel-tv.service"
 import { conectarTv, tvAutorizada } from "@/lib/services/pareamento-tv.service"
-import { obterPlaylistTv } from "@/lib/services/playlist-tv.service"
 
 const cookie = "ecvo_tv"
 const headers = { "Cache-Control": "private, no-store" }
@@ -23,11 +22,10 @@ function resposta(token: string, dados: unknown) {
 export async function GET(req: NextRequest) {
   const token = req.cookies.get(cookie)?.value
   if (!token || !(await tvAutorizada(token))) return new Response(null, { status: 401, headers })
-  // O controle remoto não precisa consultar a grade nem receber nomes.
+  // Desliga o player nas TVs que ainda estão abertas com a versão anterior.
   if (req.nextUrl.searchParams.has("controle"))
-    return NextResponse.json({ playlist: await obterPlaylistTv() }, { headers })
-  const [painel, playlist] = await Promise.all([carregarPainelTv(), obterPlaylistTv()])
-  return resposta(token, { ...painel, playlist })
+    return NextResponse.json({ playlist: null }, { headers })
+  return resposta(token, await carregarPainelTv())
 }
 
 export async function POST(req: NextRequest) {

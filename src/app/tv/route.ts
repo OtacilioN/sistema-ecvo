@@ -10,7 +10,9 @@ export function GET() {
   const modelo = readFileSync(join(pasta, "tv.html"), "utf8")
   const estilos = readFileSync(join(pasta, "tv.css"), "utf8")
   const rotacao = readFileSync(join(pasta, "rotacao.js"), "utf8")
-  const player = readFileSync(join(pasta, "youtube.js"), "utf8")
+  // YouTube pausado por falta de áudio HDMI. Os arquivos youtube.{html,css,js}
+  // ficam fora do painel. A integração completa com cliente.js está em 5a04140.
+  // const player = readFileSync(join(pasta, "youtube.js"), "utf8")
   const cliente = readFileSync(join(pasta, "cliente.js"), "utf8")
   const fontes = join(process.cwd(), "node_modules/@fontsource")
   const normal = readFileSync(join(fontes, "barlow/files/barlow-latin-600-normal.woff2"), "base64")
@@ -22,7 +24,7 @@ export function GET() {
     .replace("/* estilos */", () =>
       estilos.replace("BARLOW_NORMAL", normal).replace("BARLOW_TITULO", titulo),
     )
-    .replace("/* painel */", () => `${rotacao}\n${player}\n${cliente}`)
+    .replace("/* painel */", () => `${rotacao}\n${cliente}`)
   return new Response(html, {
     headers: {
       "Content-Type": "text/html; charset=utf-8",

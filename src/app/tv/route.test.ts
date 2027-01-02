@@ -8,6 +8,7 @@ it("entrega /tv sem depender dos pacotes do app ou de sintaxe posterior ao ES5",
   expect(response.headers.get("content-type")).toContain("text/html")
   expect(response.headers.get("cache-control")).toContain("no-store")
   expect(html).not.toContain("/_next/")
+  expect(html).not.toMatch(/youtube|criarPlayerTv|#musica|<iframe|api\/tv\?controle/i)
   expect(html).not.toContain("BARLOW_")
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
   expect(scripts).toHaveLength(1)

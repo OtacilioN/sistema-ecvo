@@ -143,29 +143,19 @@ test("TV mantém o aviso inteiro na área visível com e sem as barras do Chrome
   }
 })
 
-test("playlist ocupa a lateral sem cobrir a chamada e sincroniza sem reiniciar o vídeo", async ({
-  page,
-}) => {
+test("TV usa a tela inteira mesmo se receber uma playlist antiga", async ({ page }) => {
   const agora = Date.now()
-  const playlist = {
-    playlistId: "PL_TESTE_ECVO_000",
-    sessao: "teste",
-    tocando: true,
-    versao: 1,
-    volume: 50,
-    repetir: true,
-    pulos: 0,
-    reproducao: 0,
-  }
-  let autorizada = true
-  let quadros = 0
+  const chamadas: string[] = []
+  await page.route("https://www.youtube.com/**", (route) => {
+    chamadas.push(route.request().url())
+    return route.abort()
+  })
   await page.route("**/api/tv*", (route) => {
-    if (!autorizada) return route.fulfill({ status: 401 })
-    if (route.request().url().endsWith("?controle")) return route.fulfill({ json: { playlist } })
+    if (route.request().url().includes("?controle")) chamadas.push(route.request().url())
     return route.fulfill({
       json: {
         agora,
-        playlist,
+        playlist: { playlistId: "PL_TESTE_ECVO_000", sessao: "teste", tocando: true },
         proxima: null,
         aulas: [
           {
@@ -180,35 +170,14 @@ test("playlist ocupa a lateral sem cobrir a chamada e sincroniza sem reiniciar o
       },
     })
   })
-  await page.route("https://www.youtube.com/**", (route) => {
-    if (route.request().url().endsWith("/iframe_api")) {
-      return route.fulfill({
-        contentType: "application/javascript",
-        body: `window.YT = { Player: function(iframe, config) {
-          this.setVolume = n => iframe.dataset.volume = n
-          this.setLoop = this.unMute = this.destroy = () => {}
-          this.playVideo = () => iframe.dataset.play = Number(iframe.dataset.play || 0) + 1
-          this.pauseVideo = () => iframe.dataset.pause = "1"
-          this.getPlaylist = () => ["a", "b", "c"]
-          this.getPlaylistIndex = () => 0
-          this.playVideoAt = n => iframe.dataset.index = n
-          setTimeout(config.events.onReady, 0)
-        }}
-        window.onYouTubeIframeAPIReady()`,
-      })
-    }
-    quadros++
-    return route.fulfill({ contentType: "text/html", body: "Player" })
-  })
   await page.setViewportSize({ width: 854, height: 356 })
   await page.goto("/tv")
-  const player = page.locator("#video iframe")
-  await expect(player).toHaveAttribute("data-play", "1")
-  await expect(player).toHaveAttribute("referrerpolicy", "strict-origin")
+  await expect(page.locator("#musica, iframe")).toHaveCount(0)
   await expect(page.locator("#nomes li")).toHaveCount(12)
   for (const [width, height] of [
     [854, 356],
     [640, 238],
+    [640, 190],
     [1280, 720],
   ]) {
     await page.setViewportSize({ width, height })
@@ -216,15 +185,12 @@ test("playlist ocupa a lateral sem cobrir a chamada e sincroniza sem reiniciar o
       .poll(() =>
         page.evaluate(() => {
           const caixa = (s: string) => document.querySelector(s)!.getBoundingClientRect()
-          const video = caixa("#video iframe")
           const aviso = caixa("#aviso")
           const rodape = caixa("#rodape")
           return (
             Math.abs(caixa("#chamada").height / innerHeight - 0.74) < 0.001 &&
-            video.width >= 200 &&
-            video.height >= 200 &&
-            video.left >= rodape.right &&
-            video.bottom <= innerHeight &&
+            caixa("#chamada").width === innerWidth &&
+            rodape.width === innerWidth &&
             aviso.top >= rodape.top &&
             aviso.bottom <= rodape.bottom &&
             caixa("#nomes li:last-child").bottom <= rodape.top &&
@@ -235,24 +201,5 @@ test("playlist ocupa a lateral sem cobrir a chamada e sincroniza sem reiniciar o
       )
       .toBe(true)
   }
-  playlist.versao++
-  playlist.volume = 40
-  await expect(player).toHaveAttribute("data-volume", "40", { timeout: 7000 })
-  await expect(player).toHaveAttribute("data-play", "1")
-  const sincronizar = () => page.evaluate(() => window.dispatchEvent(new Event("online")))
-  playlist.versao++
-  playlist.tocando = false
-  playlist.reproducao++
-  playlist.pulos = 2
-  await sincronizar()
-  await expect(player).toHaveAttribute("data-index", "2")
-  await expect(player).toHaveAttribute("data-pause", "1")
-  await page.setViewportSize({ width: 640, height: 190 })
-  await expect(page.locator("#musica")).toHaveClass("abaixo")
-  expect((await player.boundingBox())?.y).toBeGreaterThanOrEqual(190)
-  expect(quadros).toBe(1)
-  autorizada = false
-  await sincronizar()
-  await expect(player).toHaveCount(0)
-  await expect(page.locator("#nomes li")).toHaveCount(0)
+  expect(chamadas).toEqual([])
 })
