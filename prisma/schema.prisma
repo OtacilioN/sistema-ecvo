@@ -326,6 +326,19 @@ model PainelTv {
   conectadoEm     DateTime?
 }
 
+// O controle compartilhado conserva a versão mesmo depois de remover a playlist.
+model PlaylistTv {
+  id         String  @id @default("global")
+  playlistId String? @db.VarChar(128)
+  sessao     String  @default("")
+  tocando    Boolean @default(false)
+  volume     Int     @default(50)
+  repetir    Boolean @default(true)
+  pulos      Int     @default(0)
+  reproducao Int     @default(0)
+  versao     Int     @default(0)
+}
+
 model SessaoDispositivo {
   id         String    @id
   usuarioId  String

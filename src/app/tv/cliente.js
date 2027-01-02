@@ -8,6 +8,8 @@
   var offline = false
   var ocupado = false
   var timer
+  var proximaGrade = 0
+  var musica = criarPlayerTv(ajustarTela)
   var codigoInicial = lerCodigo()
   var dias = [
     "Domingo",
@@ -48,10 +50,14 @@
     var altura = window.innerHeight
     if (visivel && visivel.height) altura = Math.min(altura, Math.floor(visivel.height))
     if (!altura) return
-    elemento("tela").style.height = altura + "px"
+    var largura = musica.dimensionar(window.innerWidth, altura)
+    var tela = elemento("tela")
+    tela.style.height = altura + "px"
+    tela.style.width = largura + "px"
     // Escala do painel em rem, inclusive nos navegadores sem min() no CSS.
-    document.documentElement.style.fontSize = Math.min(window.innerWidth / 10, altura / 5) + "px"
+    document.documentElement.style.fontSize = Math.min(largura / 10, altura / 5) + "px"
     ajustarAviso()
+    musica.verificarVisibilidade()
   }
 
   // A quebra de linhas depende da fonte, da largura e das palavras do aviso.
@@ -119,7 +125,10 @@
       texto("nomes", "")
       texto("total", "")
     }
-    if (!painel) texto("aviso", "")
+    if (!painel) {
+      texto("aviso", "")
+      musica.sincronizar(null)
+    }
   }
 
   function chamada(q) {
@@ -184,7 +193,7 @@
 
   // Um pedido de cada vez. Também limita o tempo em WebViews que não
   // implementam timeout do XMLHttpRequest.
-  function solicitar(codigo, concluir) {
+  function solicitar(codigo, controle, concluir) {
     ocupado = true
     clearTimeout(timer)
     var finalizado = false
@@ -202,7 +211,7 @@
     }
     try {
       xhr = new XMLHttpRequest()
-      xhr.open(codigo ? "POST" : "GET", "/api/tv", true)
+      xhr.open(codigo ? "POST" : "GET", controle ? "/api/tv?controle" : "/api/tv", true)
       xhr.onload = function () {
         terminar(xhr.status, xhr.responseText)
       }
@@ -227,7 +236,7 @@
     }
     elemento("enviar").disabled = true
     texto("enviar", "Conectando…")
-    solicitar(codigo, function (status) {
+    solicitar(codigo, false, function (status) {
       var motivo
       elemento("enviar").disabled = false
       texto("enviar", "Conectar")
@@ -246,10 +255,12 @@
     })
   }
 
-  function consultar() {
+  function consultar(somenteControle) {
     if (ocupado || !elemento("conectar").hidden) return
-    solicitar(null, function (status, corpo) {
-      var codigo, resposta, espera
+    // Eventos online e de visibilidade sempre solicitam a grade completa.
+    var controle = somenteControle === true && leitura && Date.now() < proximaGrade
+    solicitar(null, controle, function (status, corpo) {
+      var codigo, resposta, agora, espera
       if (status === 401) {
         leitura = null
         tela("conectar")
@@ -261,19 +272,27 @@
       try {
         if (status !== 200) throw new Error()
         resposta = JSON.parse(corpo)
-        espera = tempoAteConsulta(resposta)
-        recebido = Date.now()
-        if (!inicio) inicio = recebido
-        leitura = resposta
+        agora = Date.now()
+        if (!controle) {
+          proximaGrade = agora + tempoAteConsulta(resposta)
+          recebido = agora
+          if (!inicio) inicio = recebido
+          leitura = resposta
+          offline = false
+          atualizar()
+        }
         codigoInicial = null
-        offline = false
-        atualizar()
-        timer = setTimeout(consultar, espera)
+        espera = Math.max(0, proximaGrade - agora)
+        if (resposta.playlist && espera > 3000) timer = setTimeout(consultar, 3000, true)
+        else timer = setTimeout(consultar, espera)
       } catch (_erro) {
         offline = true
         texto("mensagem", "Reconectando… Verifique a internet da TV.")
         timer = setTimeout(consultar, 5000)
+        return
       }
+      // O YouTube é opcional. Uma falha dele não interrompe a chamada.
+      if (leitura) musica.sincronizar(resposta.playlist)
     })
   }
 

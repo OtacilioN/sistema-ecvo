@@ -42,7 +42,7 @@ ol {
 .tela {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 23% minmax(0, 1fr) 21%;
+  grid-template-rows: 10% minmax(0, 1fr) 16%;
   width: 100vw;
   height: 100vh;
   height: 100dvh;
@@ -67,11 +67,11 @@ ol {
 }
 .topo,
 .rodape {
-  padding: 0 4vw;
+  padding: 0 3%;
 }
 .topo > * + *,
 .rodape > * + * {
-  margin-left: 2.6vw;
+  margin-left: 2%;
 }
 .topo {
   background: #010101;
@@ -115,7 +115,12 @@ ol {
   min-width: 0;
   flex: 1;
 }
+.topo .logo {
+  width: 0.42rem;
+  height: 0.42rem;
+}
 .titulo .rotulo {
+  font-size: 0.135rem;
   color: #ff464b;
 }
 .titulo .rotulo span {
@@ -123,35 +128,37 @@ ol {
 }
 .titulo h1 {
   font:
-    700 0.515rem / 1.1 "Barlow Condensed",
+    700 0.29rem / 1 "Barlow Condensed",
     sans-serif;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-top: 0.045rem;
+  margin-top: 0;
 }
 .titulo small {
   font:
-    600 0.25rem Barlow,
+    600 0.2rem Barlow,
     sans-serif;
   color: #cacacf;
 }
 .relogio {
-  text-align: right;
+  display: flex;
+  align-items: center;
+  flex-direction: row-reverse;
   font-variant-numeric: tabular-nums;
   flex: none;
 }
 .relogio time {
   display: block;
   font:
-    700 0.73rem / 0.98 "Barlow Condensed",
+    700 0.4rem / 0.97 "Barlow Condensed",
     sans-serif;
 }
 .relogio span {
   display: block;
-  font-size: 0.155rem;
+  font-size: 0.15rem;
   color: #c3c3c8;
-  margin-top: 0.05rem;
+  margin-right: 0.14rem;
 }
 .relogio span::first-letter,
 .intervalo p::first-letter {
@@ -190,7 +197,7 @@ ol {
 }
 .placar strong {
   font:
-    700 1.8rem / 0.95 "Barlow Condensed",
+    700 1.95rem / 0.95 "Barlow Condensed",
     sans-serif;
   letter-spacing: -0.035em;
 }
@@ -226,7 +233,7 @@ ol {
   grid-template-columns: 100%;
 }
 .lista li {
-  font-size: 0.282rem;
+  font-size: 0.3rem;
   padding-left: 0.15vw;
   border-bottom: 1px solid #303135;
 }
@@ -257,11 +264,10 @@ ol {
 }
 .rodape .rotulo {
   flex: none;
-  font-size: 0.23rem;
-
+  font-size: 0.19rem;
   color: #ff5257;
   border-right: 2px solid #55555a;
-  padding-right: 2.6vw;
+  padding-right: 2%;
   height: 50%;
 }
 .rodape svg {
@@ -269,7 +275,7 @@ ol {
   height: 1.4em;
 }
 .rodape p {
-  font-size: 0.26rem;
+  font-size: 0.22rem;
   min-width: 0;
   overflow-wrap: anywhere;
   text-wrap: balance;
@@ -278,7 +284,7 @@ ol {
   position: relative;
 
   background: #010101;
-  padding: 0 6vw;
+  padding: 0 6%;
 }
 .simbolo {
   width: 2.2rem;
@@ -378,9 +384,6 @@ ol {
   opacity: 0;
 }
 @media (max-aspect-ratio: 1 / 1) {
-  .tela {
-    grid-template-rows: 16% minmax(0, 1fr) 22%;
-  }
   .chamada {
     grid-template-columns: 1fr;
     grid-template-rows: 23% 1fr;
@@ -403,6 +406,7 @@ ol {
     column-gap: 2vw;
   }
   .rotulo,
+  .titulo .rotulo,
   .rodape .rotulo {
     font-size: 3.2vw;
   }
@@ -419,21 +423,21 @@ ol {
     border: 0;
   }
   .rodape p {
-    font-size: 4vw;
-    font-size: min(4vw, 2.7vh);
+    font-size: 3.6vw;
+    font-size: min(3.6vw, 2.35vh);
   }
   .titulo h1 {
-    font-size: 7vw;
+    font-size: 6vw;
   }
   .relogio time {
-    font-size: 10vw;
+    font-size: 8vw;
   }
   .relogio span {
     display: none;
   }
-  .logo {
-    width: 15vw;
-    height: 15vw;
+  .topo .logo {
+    width: 8vw;
+    height: 8vw;
   }
   .conectar button {
     margin-left: 0;
@@ -452,7 +456,7 @@ ol {
   margin-left: 1.2vw;
 }
 .simbolo {
-  margin-right: 5vw;
+  margin-right: 5%;
 }
 .rodape p {
   word-break: break-word;
@@ -467,11 +471,11 @@ ol {
     height: 100%;
   }
   .topo {
-    height: 23%;
+    height: 10%;
   }
   .chamada,
   .intervalo {
-    height: 56%;
+    height: 74%;
     display: flex;
   }
   .placar {
@@ -495,6 +499,54 @@ ol {
     width: 100%;
   }
   .rodape {
-    height: 21%;
+    height: 16%;
   }
+}
+
+/* A coluna só ocupa espaço quando existe uma playlist. */
+#musica {
+  background: #08090a;
+  color: #c3c3c8;
+  text-align: center;
+  font: 600 15px/1.2 Barlow, sans-serif;
+}
+#musica.lateral {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+#musica.abaixo {
+  margin: 0 auto;
+  padding: 12px 0;
+}
+#musica .rotulo {
+  color: #ff5257;
+  justify-content: center;
+  font-size: 18px;
+}
+#video,
+#video iframe {
+  display: block;
+  width: 100%;
+  height: 200px;
+  border: 0;
+}
+#musica.lateral #video {
+  position: absolute;
+  top: 50%;
+  margin-top: -100px;
+}
+#musica.lateral .rotulo {
+  position: absolute;
+  bottom: calc(50% + 114px);
+  width: 100%;
+}
+#musica.lateral #situacao {
+  position: absolute;
+  top: calc(50% + 110px);
+  width: 100%;
+  padding: 0 8px;
+}
+#musica.abaixo #video {
+  margin: 10px 0;
 }

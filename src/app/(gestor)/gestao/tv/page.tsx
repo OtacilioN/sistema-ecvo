@@ -1,15 +1,17 @@
 import { Tv } from "lucide-react"
 import { AvisosTv } from "@/components/tv/avisos-tv"
+import { ControlePlaylistTv } from "@/components/tv/controle-playlist-tv"
 import { CabecalhoPagina } from "@/components/ui/cabecalho-pagina"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { exigirPapel } from "@/lib/auth/dal"
 import { estadoPareamentoTv } from "@/lib/services/pareamento-tv.service"
+import { obterPlaylistTv } from "@/lib/services/playlist-tv.service"
 import { formatarDataHora } from "@/lib/utils/datas"
 import { PareamentoTv } from "./pareamento-tv"
 
 export default async function GestaoTv() {
   await exigirPapel("GESTOR")
-  const painel = await estadoPareamentoTv()
+  const [painel, playlist] = await Promise.all([estadoPareamentoTv(), obterPlaylistTv()])
   const ativo =
     painel?.codigoExpiraEm && painel.codigoExpiraEm > new Date() && painel.tentativas < 5
   return (
@@ -34,6 +36,7 @@ export default async function GestaoTv() {
           />
         </CardContent>
       </Card>
+      <ControlePlaylistTv inicial={playlist} />
       <AvisosTv />
     </div>
   )

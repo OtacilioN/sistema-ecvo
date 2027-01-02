@@ -5,7 +5,9 @@ const mocks = vi.hoisted(() => ({
   conectarTv: vi.fn(),
   tvAutorizada: vi.fn(),
   carregarPainelTv: vi.fn(),
+  obterPlaylistTv: vi.fn(),
 }))
+vi.mock("@/lib/services/playlist-tv.service", () => mocks)
 vi.mock("@/lib/services/pareamento-tv.service", () => mocks)
 vi.mock("@/lib/services/painel-tv.service", () => mocks)
 
@@ -15,6 +17,17 @@ const url = "https://ecvo.test/api/tv"
 
 describe("acesso exclusivo da TV", () => {
   beforeEach(() => vi.resetAllMocks())
+  it("sincroniza apenas o controle em uma TV autorizada", async () => {
+    const req = new NextRequest(`${url}?controle`, { headers: { cookie: "ecvo_tv=tv" } })
+    expect((await GET(req)).status).toBe(401)
+    expect(mocks.obterPlaylistTv).not.toHaveBeenCalled()
+    mocks.tvAutorizada.mockResolvedValue(true)
+    mocks.obterPlaylistTv.mockResolvedValue({ volume: 45 })
+    const res = await GET(req)
+    expect(res.headers.get("Cache-Control")).toContain("no-store")
+    expect(await res.json()).toEqual({ playlist: { volume: 45 } })
+    expect(mocks.carregarPainelTv).not.toHaveBeenCalled()
+  })
   it("nem a sessão do usuário nem um token revogado dão acesso à lista", async () => {
     mocks.tvAutorizada.mockResolvedValue(false)
     for (const cookie of ["ecvo_sessao=usuario", "ecvo_tv=revogado"]) {
@@ -27,10 +40,11 @@ describe("acesso exclusivo da TV", () => {
   it("avalia o dispositivo em cada leitura e nunca armazena a resposta em cache", async () => {
     mocks.tvAutorizada.mockResolvedValue(true)
     mocks.carregarPainelTv.mockResolvedValue({ aulas: [] })
+    mocks.obterPlaylistTv.mockResolvedValue(null)
     const res = await GET(new NextRequest(url, { headers: { cookie: "ecvo_tv=tv" } }))
     expect(mocks.tvAutorizada).toHaveBeenCalledWith("tv")
     expect(res.headers.get("Cache-Control")).toContain("no-store")
-    expect(await res.json()).toEqual({ aulas: [] })
+    expect(await res.json()).toEqual({ aulas: [], playlist: null })
   })
   it("recusa códigos malformados antes de acessar o serviço", async () => {
     const res = await POST(
