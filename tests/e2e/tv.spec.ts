@@ -75,3 +75,64 @@ test("TV Box conecta, exibe a chamada e apaga nomes ao perder a autorização", 
   await expect(page.locator("#nomes li")).toHaveCount(0)
   await expect(page.locator("#aviso")).toHaveText("")
 })
+
+test("TV mantém o aviso inteiro na área visível com e sem as barras do Chrome", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 854, height: 480 })
+  await page.addInitScript(() => {
+    // O TV Box pode reportar 100vh maior do que a área realmente visível.
+    Object.defineProperty(window.visualViewport, "height", { configurable: true, value: 356 })
+  })
+  const agora = Date.parse("2027-01-02T15:32:00Z")
+  const aula = {
+    modalidade: "Boxe e Kickboxing",
+    turma: "Kickboxing 7:00",
+    inicio: agora + 60000,
+    fim: agora + 3660000,
+  }
+  const aviso = "W".repeat(27).concat(" ").repeat(5).trim()
+  let emAula = false
+  await page.route("**/api/tv", (route) =>
+    route.fulfill({
+      json: {
+        agora,
+        aulas: emAula ? [{ ...aula, inicio: agora, nomes: Array(13).fill("Ana O.") }] : [],
+        proxima: emAula ? null : aula,
+        avisos: [{ texto: aviso, expiraEm: aula.fim }],
+      },
+    }),
+  )
+  await page.goto("/tv")
+  await expect(page.locator("#aviso")).toHaveText(aviso)
+  await expect(page.locator("#proxima")).toHaveText(aula.modalidade)
+  await page.evaluate(() => document.fonts.ready.then(() => true))
+
+  async function conferir(altura: number, centro: string) {
+    const medidas = await page.evaluate((seletor) => {
+      const caixa = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+      const rodape = caixa("#rodape")
+      const aviso = caixa("#aviso")
+      return {
+        fim: rodape.bottom,
+        aviso: aviso.height > 0 && aviso.top >= rodape.top && aviso.bottom <= rodape.bottom,
+        centro: caixa(seletor).bottom <= rodape.top,
+        largura: aviso.right <= window.innerWidth,
+      }
+    }, centro)
+    expect(medidas.fim).toBeCloseTo(altura, 1)
+    expect(medidas).toMatchObject({ aviso: true, centro: true, largura: true })
+  }
+
+  await conferir(356, "#quando")
+  emAula = true
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect(page.locator("#nomes li")).toHaveCount(12)
+  for (const altura of [356, 480, 320]) {
+    await page.evaluate((altura) => {
+      Object.defineProperty(window.visualViewport, "height", { value: altura })
+      window.visualViewport?.dispatchEvent(new Event("resize"))
+    }, altura)
+    await conferir(altura, "#nomes li:last-child")
+  }
+})

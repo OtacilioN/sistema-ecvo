@@ -42,6 +42,36 @@
     if (el.textContent !== valor) el.textContent = valor
   }
 
+  // Em alguns TV Boxes, 100vh inclui a área atrás das barras do Chrome.
+  function ajustarTela() {
+    var visivel = window.visualViewport
+    var altura = window.innerHeight
+    if (visivel && visivel.height) altura = Math.min(altura, Math.floor(visivel.height))
+    if (!altura) return
+    elemento("tela").style.height = altura + "px"
+    // Escala do painel em rem, inclusive nos navegadores sem min() no CSS.
+    document.documentElement.style.fontSize = Math.min(window.innerWidth / 10, altura / 5) + "px"
+    ajustarAviso()
+  }
+
+  // A quebra de linhas depende da fonte, da largura e das palavras do aviso.
+  function ajustarAviso() {
+    var rodape = elemento("rodape")
+    if (rodape.hidden) return
+    var aviso = elemento("aviso")
+    aviso.style.fontSize = ""
+    var limite = rodape.clientHeight * 0.9
+    if (window.getComputedStyle(rodape).flexDirection === "column") {
+      limite -= rodape.firstElementChild.offsetHeight
+    }
+    var tamanho = parseFloat(window.getComputedStyle(aviso).fontSize)
+    var i
+    for (i = 0; i < 8 && aviso.offsetHeight > limite; i++) {
+      tamanho *= 0.9
+      aviso.style.fontSize = tamanho + "px"
+    }
+  }
+
   function lerCodigo() {
     var codigos = window.location.search.match(/[?&]codigo(?:=[^&]*)?(?=&|$)/g)
     if (!codigos) return null
@@ -138,8 +168,9 @@
     texto("turma", aula && aula.turma && aula.turma !== aula.modalidade ? " / " + aula.turma : "")
     texto("hora", hora(instante))
     texto("data", data(instante))
-    texto("aviso", q.aviso || (aula ? "Bom treino!" : "Boas-vindas à ECVO!"))
-    elemento("aviso").className = q.aviso && q.aviso.length > 85 ? "longo" : ""
+    var aviso = q.aviso || (aula ? "Bom treino!" : "Boas-vindas à ECVO!")
+    var mudouAviso = elemento("aviso").textContent !== aviso
+    texto("aviso", aviso)
     if (aula) chamada(q)
     else {
       texto("legenda", proxima ? "Próxima aula" : "ECVO")
@@ -148,6 +179,7 @@
       texto("quando", proxima ? data(proxima.inicio) + " · " + faixa(proxima) : "")
     }
     tela(aula ? "chamada" : "intervalo")
+    if (mudouAviso) ajustarAviso()
   }
 
   // Um pedido de cada vez. Também limita o tempo em WebViews que não
@@ -261,9 +293,14 @@
     evento.preventDefault()
     conectar(elemento("codigo").value)
   }
+  ajustarTela()
+  window.addEventListener("resize", ajustarTela)
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", ajustarTela)
+  if (document.fonts) document.fonts.addEventListener("loadingdone", ajustarAviso)
   window.addEventListener("online", consultar)
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) {
+      ajustarTela()
       atualizar()
       consultar()
       manterAtiva()
